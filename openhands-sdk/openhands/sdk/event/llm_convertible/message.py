@@ -75,6 +75,11 @@ class MessageEvent(LLMConvertibleEvent):
         """Return Rich Text representation of this message event."""
         content = Text()
 
+        if self.reasoning_content:
+            content.append("Reasoning:\n", style="bold")
+            content.append(self.reasoning_content)
+            content.append("\n\n")
+
         # Message text content
         text_parts = content_to_str(self.llm_message.content)
         if text_parts:

@@ -486,9 +486,12 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
     capability_overrides: dict[str, bool | str] = Field(
         default_factory=dict,
         description=(
-            "Explicit model capability overrides. Supported keys include "
-            "supports_reasoning_effort, thinking_mode (adaptive, manual, none, "
-            "or unknown), supports_sampling_params, supports_prompt_cache, "
+            "Explicit model capability overrides. Set supports_reasoning_effort "
+            "to true for a custom endpoint that accepts that parameter. Set "
+            "send_reasoning_content to true to replay assistant reasoning in "
+            "Chat Completions history. Incoming reasoning is captured independently. "
+            "Other keys include thinking_mode (adaptive, manual, none, or unknown), "
+            "supports_sampling_params, supports_prompt_cache, "
             "supports_stop_words, supports_responses_api, supports_vision, and "
             "supports_prompt_cache_retention. Overrides take precedence over "
             "LiteLLM metadata and SDK fallbacks."

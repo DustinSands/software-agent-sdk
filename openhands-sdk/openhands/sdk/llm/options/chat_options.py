@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import warnings
 from typing import TYPE_CHECKING, Any
 
 from openhands.sdk.llm.call_context import (
@@ -48,25 +49,41 @@ def select_chat_options(
             out["max_tokens"] = out.pop("max_completion_tokens")
 
     out = apply_extra_headers(out, llm)
+    out = apply_extra_body(out, llm)
 
     model_features = llm._model_features()
     supports_reasoning_effort = model_features.supports_reasoning_effort
+    reasoning_source = model_features.sources.get("supports_reasoning_effort")
     if supports_reasoning_effort:
         if llm.reasoning_effort is not None:
             out["reasoning_effort"] = llm.reasoning_effort
-        explicit_reasoning = model_features.sources.get(
-            "supports_reasoning_effort"
-        ) in {"caller", "endpoint", "sdk"}
-        if explicit_reasoning and out.get("reasoning_effort") is not None:
+        if (
+            reasoning_source in {"caller", "endpoint", "sdk"}
+            and out.get("reasoning_effort") is not None
+        ):
             allowed = list(out.get("allowed_openai_params") or [])
             if "reasoning_effort" not in allowed:
                 allowed.append("reasoning_effort")
             out["allowed_openai_params"] = allowed
+    elif (
+        llm.reasoning_effort is not None
+        and "reasoning_effort" in llm.model_fields_set
+        and out.get("reasoning_effort") is None
+        and (out.get("extra_body") or {}).get("reasoning_effort") is None
+    ):
+        warnings.warn(
+            f"Configured reasoning_effort was omitted for {llm.model!r} because "
+            "the model's support for it is disabled or unconfirmed. If the endpoint "
+            "accepts it, set capability_overrides={'supports_reasoning_effort': True}.",
+            stacklevel=2,
+        )
 
     model_name = llm._model_name_for_capabilities()
+    # Opting into an exact request parameter says nothing about sampling support.
     if model_features.supports_sampling_params is False or (
         model_features.supports_sampling_params is None
         and supports_reasoning_effort
+        and reasoning_source != "caller"
         and "gemini" not in model_name.lower()
     ):
         out.pop("temperature", None)
@@ -102,7 +119,6 @@ def select_chat_options(
     if model_features.supports_prompt_cache_retention and llm.prompt_cache_retention:
         out["prompt_cache_retention"] = llm.prompt_cache_retention
 
-    out = apply_extra_body(out, llm)
     context = resolve_llm_call_context(call_context)
     apply_llm_call_context(
         out,

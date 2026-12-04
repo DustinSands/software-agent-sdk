@@ -6,7 +6,10 @@ from threading import Thread
 
 import pytest
 
-from openhands.sdk import LLM
+from openhands.sdk import LLM, Agent, Conversation
+from openhands.sdk.conversation.event_store import EventLog
+from openhands.sdk.event import ActionEvent, MessageEvent
+from openhands.sdk.io import LocalFileStore
 from openhands.sdk.llm import ImageContent, Message, MessageToolCall, TextContent
 from openhands.sdk.llm.exceptions import LLMBadRequestError
 
@@ -53,9 +56,13 @@ def endpoint():
                     "stop_reason": "end_turn",
                     "usage": {"input_tokens": 1, "output_tokens": 1},
                 }
-            payload = json.dumps(response).encode()
+            content_type = "application/json"
+            if self.path == "/reasoning/v1/chat/completions":
+                content_type, payload = _reasoning_response(body, len(requests))
+            else:
+                payload = json.dumps(response).encode()
             self.send_response(200)
-            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
             self.wfile.write(payload)
@@ -72,6 +79,146 @@ def endpoint():
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+def _reasoning_response(body, request_number: int) -> tuple[str, bytes]:
+    envelope = {
+        "id": f"reasoning-{request_number}",
+        "created": 1,
+        "model": body["model"],
+    }
+    tool_call = {
+        "id": "call_think",
+        "type": "function",
+        "function": {"name": "think", "arguments": '{"thought":"check"}'},
+    }
+    is_tool_turn = request_number == 1
+    reasoning = "Consider the request." if is_tool_turn else "Check the result."
+    content = "Let me check." if is_tool_turn else "Checked."
+    finish_reason = "tool_calls" if is_tool_turn else "stop"
+    message: dict[str, object] = {
+        "role": "assistant",
+        "reasoning_content": reasoning,
+        "content": content,
+    }
+    if is_tool_turn:
+        message["tool_calls"] = [tool_call]
+    if not body.get("stream"):
+        return "application/json", json.dumps(
+            {
+                **envelope,
+                "object": "chat.completion",
+                "choices": [
+                    {"index": 0, "message": message, "finish_reason": finish_reason}
+                ],
+            }
+        ).encode()
+
+    first_word, rest = reasoning.split(" ", 1)
+    deltas: list[dict[str, object]] = [
+        {"role": "assistant", "reasoning_content": first_word},
+        {"reasoning_content": " " + rest},
+        {"content": content},
+    ]
+    if is_tool_turn:
+        deltas.append({"tool_calls": [{"index": 0, **tool_call}]})
+
+    chunks = [
+        {
+            **envelope,
+            "object": "chat.completion.chunk",
+            "choices": [
+                {
+                    "index": 0,
+                    "delta": delta,
+                    "finish_reason": None if delta else finish_reason,
+                }
+            ],
+        }
+        for delta in [*deltas, {}]
+    ]
+    sse = "".join(f"data: {json.dumps(chunk)}\n\n" for chunk in chunks)
+    return "text/event-stream", (sse + "data: [DONE]\n\n").encode()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("stream", "use_async", "echo_reasoning", "extra_body"),
+    [
+        pytest.param(True, False, False, {}, id="sync-stream"),
+        pytest.param(True, True, True, {}, id="async-stream-echo"),
+        pytest.param(False, False, False, {}, id="non-stream"),
+        pytest.param(True, False, False, {"reasoning_effort": "high"}, id="extra-body"),
+    ],
+)
+async def test_self_hosted_reasoning_survives_conversation_history(
+    endpoint, tmp_path, stream, use_async, echo_reasoning, extra_body
+):
+    base, requests = endpoint
+    llm = LLM(
+        model="openai/self-hosted-chat",
+        base_url=base.removesuffix("/v1") + "/reasoning/v1",
+        api_key="local-test",
+        num_retries=0,
+        stream=stream,
+        reasoning_effort="high",
+        temperature=0.6,
+        capability_overrides=(
+            {"supports_reasoning_effort": True, "send_reasoning_content": True}
+            if echo_reasoning
+            else {}
+        ),
+        litellm_extra_body=extra_body,
+    )
+    assert llm.model_info is None
+    agent = Agent(llm=llm, tools=[], include_default_tools=["ThinkTool"])
+    conversation = Conversation(
+        agent=agent,
+        workspace=str(tmp_path),
+        persistence_dir=str(tmp_path / "conversations"),
+        visualizer=None,
+    )
+    try:
+        conversation.send_message("Check the result.")
+        if use_async:
+            await conversation.arun()
+        else:
+            conversation.run()
+
+        assert len(requests) == 2
+        assert conversation.state.persistence_dir is not None
+        events = EventLog(LocalFileStore(conversation.state.persistence_dir))
+        action = next(event for event in events if isinstance(event, ActionEvent))
+        assert action.reasoning_content == "Consider the request."
+        reply = next(
+            event
+            for event in events
+            if isinstance(event, MessageEvent) and event.source == "agent"
+        )
+        assert reply.llm_message.reasoning_content == "Check the result."
+        assert "Consider the request." in action.visualize.plain
+        assert "Check the result." in reply.visualize.plain
+        for send_reasoning_content in (False, True):
+            serialized = reply.to_llm_message().to_chat_dict(
+                cache_enabled=False,
+                vision_enabled=False,
+                function_calling_enabled=True,
+                force_string_serializer=False,
+                send_reasoning_content=send_reasoning_content,
+            )
+            assert serialized.get("reasoning_content") == (
+                "Check the result." if send_reasoning_content else None
+            )
+        history = next(msg for msg in requests[1]["messages"] if msg.get("tool_calls"))
+        assert history.get("reasoning_content") == (
+            "Consider the request." if echo_reasoning else None
+        )
+        assert requests[0].get("reasoning_effort") == (
+            "high" if echo_reasoning or extra_body else None
+        )
+        assert requests[0]["temperature"] == 0.6
+    finally:
+        conversation.close()
 
 
 def messages(role):

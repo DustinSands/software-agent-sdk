@@ -930,6 +930,38 @@ def test_reasoning_is_not_the_reasoning_effort_parameter():
     assert not features.supports_reasoning_effort
 
 
+def test_unknown_openai_endpoint_reasoning_capabilities_can_be_overridden():
+    model = "openai/self-hosted-chat"
+    overrides = {
+        "supports_reasoning_effort": True,
+        "send_reasoning_content": True,
+        "thinking_mode": "unknown",
+    }
+
+    fallback = get_features(model, model_info=None)
+    assert fallback.supports_reasoning_effort is False
+    assert fallback.send_reasoning_content is False
+    assert fallback.thinking_mode == "none"
+    assert all(fallback.sources[key] == "discovery" for key in overrides)
+
+    configured = get_features(model, model_info=None, overrides=overrides)
+    assert configured.supports_reasoning_effort is True
+    assert configured.send_reasoning_content is True
+    assert configured.thinking_mode == "unknown"
+    assert all(configured.sources[key] == "caller" for key in overrides)
+
+
+@pytest.mark.parametrize("field", ["supported_openai_params", "allowed_openai_params"])
+def test_litellm_registry_cannot_authorize_reasoning_effort(field):
+    features = get_features(
+        "openai/self-hosted-chat",
+        model_info={"_capability_source": "litellm", field: ["reasoning_effort"]},
+    )
+
+    assert features.supports_reasoning_effort is False
+    assert features.sources["supports_reasoning_effort"] == "discovery"
+
+
 @pytest.mark.parametrize("field", ["supported_openai_params", "allowed_openai_params"])
 def test_proxy_exact_parameter_declaration(field):
     features = get_features(

@@ -384,7 +384,7 @@ def get_features(
             metadata["supports_reasoning_effort"] = (
                 "reasoning_effort" in declared_params
             )
-    advertised = _advertised_request_params(metadata)
+    advertised = _advertised_request_params(metadata) if endpoint else frozenset()
     for capability, param in _REQUEST_PARAM_CAPABILITIES.items():
         if param in advertised and _optional_bool(metadata, capability) is None:
             metadata[capability] = True

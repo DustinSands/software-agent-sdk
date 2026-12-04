@@ -1,3 +1,4 @@
+import warnings
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -17,6 +18,7 @@ class DummyLLM:
     model_canonical_name: str | None = None
     model_info: dict[str, Any] | None = None
     capability_overrides: dict[str, bool | str] = field(default_factory=dict)
+    model_fields_set: set[str] = field(default_factory=set)
     top_k: int | None = None
     top_p: float | None = 1.0
     temperature: float | None = 0.0
@@ -152,6 +154,67 @@ def test_non_reasoning_openai_models_omit_reasoning_effort(model):
     assert "reasoning_effort" not in out
     assert out.get("temperature") == 0.6
     assert out.get("top_p") == 0.7
+
+
+@pytest.mark.parametrize("thinking_mode", ["none", "unknown", "adaptive"])
+@pytest.mark.parametrize("reasoning_effort", ["high", None])
+def test_custom_endpoint_reasoning_override_preserves_sampling(
+    thinking_mode, reasoning_effort
+):
+    llm = LLM(
+        model="openai/self-hosted-chat",
+        reasoning_effort=reasoning_effort,
+        temperature=0.6,
+        top_p=0.7,
+        capability_overrides={
+            "supports_reasoning_effort": True,
+            "thinking_mode": thinking_mode,
+        },
+    )
+
+    out = select_chat_options(llm, {}, has_tools=True)
+
+    if reasoning_effort is None:
+        assert "reasoning_effort" not in out
+        assert "allowed_openai_params" not in out
+    else:
+        assert out["reasoning_effort"] == reasoning_effort
+        assert out["allowed_openai_params"] == ["reasoning_effort"]
+    assert out["temperature"] == 0.6
+    assert out["top_p"] == 0.7
+    assert "thinking" not in out
+
+
+def test_warns_when_explicit_reasoning_effort_is_omitted():
+    llm = LLM(model="openai/self-hosted-chat", reasoning_effort="high")
+
+    with pytest.warns(UserWarning, match="Configured reasoning_effort was omitted"):
+        out = select_chat_options(llm, {}, has_tools=True)
+    assert "reasoning_effort" not in out
+
+
+@pytest.mark.parametrize(
+    ("llm_kwargs", "user_kwargs"),
+    [
+        ({}, {}),
+        (
+            {
+                "reasoning_effort": "high",
+                "litellm_extra_body": {"reasoning_effort": "high"},
+            },
+            {},
+        ),
+        ({"reasoning_effort": "high"}, {"reasoning_effort": "high"}),
+    ],
+)
+def test_no_omitted_effort_warning_for_default_or_passthrough(llm_kwargs, user_kwargs):
+    llm = LLM(model="openai/self-hosted-chat", **llm_kwargs)
+
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "error", message="Configured reasoning_effort was omitted"
+        )
+        select_chat_options(llm, user_kwargs, has_tools=True)
 
 
 def test_azure_renames_max_completion_tokens_to_max_tokens():
