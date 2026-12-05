@@ -202,16 +202,33 @@ def terminal_tool():
     return Tool(name=TerminalTool.name, params={"terminal_type": terminal_type})
 
 
-@pytest.mark.parametrize("summary_key", ["summary", "description"])
-def test_terminal_summary_executes(tmp_path, caplog, terminal_tool, summary_key):
+@pytest.mark.parametrize(
+    "summary_key, summary_value, extra_args",
+    [
+        ("summary", "  Print the terminal marker  ", {}),
+        ("description", "  Print the terminal marker  ", {}),
+        (
+            "description",
+            "Explicit",
+            {"description": "Alias description", "summary": "Explicit"},
+        ),
+    ],
+)
+def test_terminal_summary_executes(
+    tmp_path, caplog, terminal_tool, summary_key, summary_value, extra_args
+):
     logger_name = agent_utils.__name__
     caplog.set_level("INFO", logger=logger_name)
     command = "echo terminal-summary-test"
-    summary = "  Print the terminal marker  "
     events = _run_tool_call(
         tmp_path,
         tool_name=TERMINAL_TOOL_NAME,
-        arguments={"command": command, "timeout": 5, summary_key: summary},
+        arguments={
+            "command": command,
+            "timeout": 5,
+            summary_key: summary_value,
+            **extra_args,
+        },
         tool_names=(terminal_tool,),
     )
 
@@ -219,11 +236,11 @@ def test_terminal_summary_executes(tmp_path, caplog, terminal_tool, summary_key)
     assert isinstance(action_event.action, TerminalAction)
     assert action_event.action.command == command
     assert action_event.action.timeout == 5
-    assert action_event.summary == summary
+    assert action_event.summary == summary_value
     assert json.loads(action_event.tool_call.arguments) == {
         "command": command,
         "timeout": 5,
-        "summary": summary,
+        "summary": summary_value,
     }
     observation_event = next(e for e in events if isinstance(e, ObservationEvent))
     assert isinstance(observation_event.observation, TerminalObservation)
@@ -234,20 +251,21 @@ def test_terminal_summary_executes(tmp_path, caplog, terminal_tool, summary_key)
     normalization_message = (
         "Normalized terminal tool argument 'description' to 'summary'"
     )
-    assert messages.count(normalization_message) == (summary_key == "description")
+    # The message is logged only when ``description`` is promoted to ``summary``;
+    # when the model already supplied a ``summary``, ``description`` is dropped
+    # silently (no promotion needed).
+    assert messages.count(normalization_message) == (
+        summary_key == "description" and not extra_args
+    )
 
 
 @pytest.mark.parametrize(
     "arguments, error_field, error_type",
     [
-        (
-            {"description": "Alias", "summary": "Explicit"},
-            "description",
-            "extra_forbidden",
-        ),
-        ({"description": "Alias", "summary": None}, "description", "extra_forbidden"),
-        ({"description": "Alias", "unknown": True}, "unknown", "extra_forbidden"),
+        # ``description`` with an invalid (non-string) type is never promoted and
+        # survives into validation, which forbids it as an extra field.
         ({"description": 42}, "description", "extra_forbidden"),
+        ({"description": "Alias", "unknown": True}, "unknown", "extra_forbidden"),
         ({"description": "Alias", "command": 42}, "command", "string_type"),
     ],
 )
