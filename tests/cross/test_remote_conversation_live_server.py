@@ -496,6 +496,34 @@ def _wait_for_no_trajectory_temp_zips(
         time.sleep(0.01)
 
 
+def test_scoped_file_download_reads_runtime_path(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    session_key = "test-runtime-file-key"
+    report = tmp_path / "report #1.txt"
+    report.write_bytes(b"diagnostic output\n")
+    with live_server_env(
+        tmp_path, monkeypatch, session_api_keys=[session_key]
+    ) as server_env:
+        with httpx.Client(base_url=server_env["host"]) as client:
+            headers = {"X-Session-API-Key": session_key}
+            start = client.post(
+                "/api/conversations",
+                headers=headers,
+                json={
+                    "agent": {"kind": "Agent", "llm": {"model": "openai/test"}},
+                    "workspace": {"working_dir": str(server_env["workspace_path"])},
+                },
+            )
+            start.raise_for_status()
+            path = f"/api/conversations/{start.json()['id']}/file/download"
+            params = {"path": str(report), "scope": "runtime"}
+
+            assert client.get(path, params=params).status_code == 401
+            response = client.get(path, headers=headers, params=params)
+            response.raise_for_status()
+            assert response.content == b"diagnostic output\n"
+
+
 def test_trajectory_downloads_are_independent(tmp_path, monkeypatch):
     with live_server_env(tmp_path, monkeypatch) as server_env:
         agent = Agent(

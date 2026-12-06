@@ -24,7 +24,7 @@ from openhands.agent_server.dependencies import (
     get_event_service,
     get_vscode_service,
 )
-from openhands.agent_server.file_router import file_router
+from openhands.agent_server.file_router import download_file_query, file_router
 from openhands.agent_server.git_router import runtime_git_router
 from openhands.agent_server.vscode_router import (
     VSCodeUrlResponse,
@@ -47,6 +47,11 @@ async def bind_local_conversation_runtime(
     if event_service is None:
         raise NotFound("Conversation not found")
     request.state.runtime_event_service = event_service
+    if (
+        request.scope["endpoint"] is download_file_query
+        and request.query_params.get("scope") == "runtime"
+    ):
+        return
     workspace_dir = event_service.get_conversation().workspace.working_dir
     for name in ("path", "workspace_dir"):
         requested_path = request.path_params.get(name) or request.query_params.get(name)

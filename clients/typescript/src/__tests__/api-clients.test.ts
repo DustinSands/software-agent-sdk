@@ -2960,6 +2960,26 @@ describe('Auxiliary API clients', () => {
     }
   });
 
+  it('FileClient can download an absolute path from the selected runtime', async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ capabilities: ['conversation_runtime_routes_v1'] }), {
+          headers: { 'content-type': 'application/json' },
+        })
+      )
+      .mockResolvedValueOnce(new Response('diagnostic output'));
+
+    const client = new FileClient({ host: 'http://runtime.example.com', conversationId: 'conv-1' });
+    await expect(client.downloadTextFile('/tmp/report #1.txt', { scope: 'runtime' })).resolves.toBe(
+      'diagnostic output'
+    );
+    expect(global.fetch).toHaveBeenLastCalledWith(
+      'http://runtime.example.com/api/conversations/conv-1/file/download?path=%2Ftmp%2Freport+%231.txt&scope=runtime',
+      expect.objectContaining({ method: 'GET', cache: 'no-store' })
+    );
+  });
+
   it('FileClient forwards includeHidden to the home and search_subdirs endpoints', async () => {
     global.fetch = vi
       .fn()

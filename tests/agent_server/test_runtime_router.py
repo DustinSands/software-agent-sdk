@@ -114,6 +114,31 @@ async def test_local_runtime_workspace_and_terminal_context(runtime_client, tmp_
     assert "conversation_runtime_routes_v1" in info["capabilities"]
 
 
+@pytest.mark.asyncio
+async def test_runtime_file_download_can_read_outside_workspace(
+    runtime_client, tmp_path
+):
+    client, _ = runtime_client
+    cid = await _create(client, tmp_path / "workspace")
+    path = tmp_path / "report #1.txt"
+    path.write_bytes(b"diagnostic output\n")
+    prefix = f"/api/conversations/{cid}/file"
+    params = {"path": str(path), "scope": "runtime"}
+
+    response = await client.get(f"{prefix}/download", params=params)
+    assert response.status_code == 200, response.text
+    assert response.content == b"diagnostic output\n"
+
+    missing = await client.get(
+        f"{prefix}/download",
+        params={**params, "path": str(path.with_suffix(".missing"))},
+    )
+    assert missing.status_code == 404
+
+    directory = await client.post(f"{prefix}/create_directory", params=params)
+    assert directory.status_code == 422
+
+
 def test_canonical_runtime_openapi_preserves_methods_and_schemas():
     schema = create_app(Config()).openapi()
     paths = schema["paths"]

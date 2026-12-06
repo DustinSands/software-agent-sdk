@@ -785,8 +785,15 @@ async def upload_file_query(
 )
 def download_file_query(
     path: Annotated[str, Query(description="Absolute file path")],
+    _scope: Annotated[
+        Literal["workspace", "runtime"],
+        Query(
+            alias="scope",
+            description="Use 'runtime' to read outside the conversation workspace",
+        ),
+    ] = "workspace",
 ) -> FileResponse:
-    """Download a file from the workspace using query parameter (preferred method)."""
+    """Download a file by absolute path."""
     return _download_file(path)
 
 

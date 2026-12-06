@@ -62,6 +62,7 @@ export type {
   FileArchiveFormat,
   FileArchiveOptions,
   FileClientOptions,
+  FileDownloadOptions,
   FileUploadContent,
 } from './client/file-client';
 export type { HooksClientOptions } from './client/hooks-client';

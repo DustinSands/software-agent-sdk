@@ -21,6 +21,11 @@ export interface FileArchiveOptions {
 
 export type FileClientOptions = RuntimeServiceClientOptions;
 
+export interface FileDownloadOptions {
+  /** Use 'runtime' to read an absolute path outside the conversation workspace. */
+  scope?: 'workspace' | 'runtime';
+}
+
 export type FileUploadContent = string | Blob | File;
 
 export class FileClient {
@@ -61,17 +66,17 @@ export class FileClient {
     return response.data;
   }
 
-  async downloadFile(path: string): Promise<ArrayBuffer> {
+  async downloadFile(path: string, options: FileDownloadOptions = {}): Promise<ArrayBuffer> {
     const response = await this.runtimeClient.get<ArrayBuffer>('/api/file/download', {
-      params: { path },
+      params: { path, scope: options.scope },
       responseType: 'arrayBuffer',
       cache: 'no-store',
     });
     return response.data;
   }
 
-  async downloadTextFile(path: string): Promise<string> {
-    return new TextDecoder().decode(await this.downloadFile(path));
+  async downloadTextFile(path: string, options?: FileDownloadOptions): Promise<string> {
+    return new TextDecoder().decode(await this.downloadFile(path, options));
   }
 
   async uploadFile(
