@@ -75,7 +75,7 @@ export class ConversationClient {
     this.client = new HttpClient({
       baseUrl: this.host,
       apiKey: this.apiKey,
-      timeout: options.timeout || 60000,
+      timeout: options.timeout || 600000,
     });
   }
 
