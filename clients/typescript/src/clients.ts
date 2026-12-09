@@ -98,6 +98,8 @@ export type {
   ProjectMemoryFileContent,
   ProjectMemoryResponse,
   ProjectPullRequest,
+  ProjectSummariesResponse,
+  ProjectSummary,
   ProjectsClientOptions,
   ProjectsListResponse,
   ProjectTranscriptMessage,
