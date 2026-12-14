@@ -152,6 +152,7 @@ def test_llm_config_validation():
             max_message_chars=-1,  # Should fail: ge=1
             temperature=-1,  # Should fail: ge=0
             top_p=-1,  # Should fail: ge=0
+            top_k=-1,  # Should fail: ge=0
             usage_id="test-llm",
         )
 
@@ -166,6 +167,7 @@ def test_llm_config_validation():
         "max_message_chars",
         "temperature",
         "top_p",
+        "top_k",
     ]
     for field in expected_fields:
         assert field in error_str
@@ -181,6 +183,7 @@ def test_llm_config_validation():
         max_message_chars=1,  # Valid: ge=1
         temperature=0.0,  # Valid: ge=0
         top_p=0.0,  # Valid: ge=0
+        top_k=40,  # Valid: ge=0
         usage_id="test-llm",
     )
     assert config.num_retries == 0
@@ -191,6 +194,12 @@ def test_llm_config_validation():
     assert config.max_message_chars == 1
     assert config.temperature == 0.0
     assert config.top_p == 0.0
+    assert config.top_k == 40
+
+    with pytest.raises(ValidationError):
+        LLM.model_validate(
+            {"model": "gpt-4o-mini", "top_k": 40.5, "usage_id": "test-llm"}
+        )
 
 
 def test_llm_config_optional_fields():

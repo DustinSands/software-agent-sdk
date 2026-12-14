@@ -461,7 +461,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         ),
         json_schema_extra=field_meta(),
     )
-    top_k: float | None = Field(default=None, ge=0, json_schema_extra=field_meta())
+    top_k: int | None = Field(default=None, ge=0, json_schema_extra=field_meta())
 
     max_input_tokens: int | None = Field(
         default=None,
