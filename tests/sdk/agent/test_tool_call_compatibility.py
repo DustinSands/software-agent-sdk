@@ -1,10 +1,9 @@
-"""Tests for tool-call compatibility shims."""
+"""Tests for legacy tool-name compatibility shims."""
 
 import json
 import os
 import subprocess
 from collections.abc import Sequence
-from contextlib import closing
 from pathlib import Path
 from typing import TYPE_CHECKING, Self
 from unittest.mock import patch
@@ -26,7 +25,6 @@ from openhands.sdk.llm import LLM, Message, TextContent
 from openhands.sdk.llm.mixins import fn_call_converter
 from openhands.sdk.tool import Action, Observation, Tool, ToolExecutor, register_tool
 from openhands.sdk.tool.tool import ToolDefinition
-from openhands.tools.terminal import TerminalAction, TerminalObservation, TerminalTool
 
 
 if TYPE_CHECKING:
@@ -131,15 +129,14 @@ register_tool(TERMINAL_TOOL_SPEC, _TerminalTool)
 register_tool(FILE_EDITOR_TOOL_SPEC, _FileEditorTool)
 
 
-def _make_agent(*tool_specs: str | Tool) -> Agent:
+def _make_agent(*tool_specs: str) -> Agent:
     llm = LLM(
         model="test-model",
         usage_id="test-llm",
         api_key=SecretStr("test-key"),
         base_url="http://test",
     )
-    tools = [Tool(name=spec) if isinstance(spec, str) else spec for spec in tool_specs]
-    return Agent(llm=llm, tools=tools)
+    return Agent(llm=llm, tools=[Tool(name=tool_spec) for tool_spec in tool_specs])
 
 
 def _model_response(tool_name: str, arguments: dict[str, object]) -> ModelResponse:
@@ -176,17 +173,15 @@ def _run_tool_call(
     *,
     tool_name: str,
     arguments: dict[str, object],
-    tool_names: tuple[str | Tool, ...],
+    tool_names: tuple[str, ...],
 ) -> list[object]:
     agent = _make_agent(*tool_names)
+    conversation = Conversation(agent=agent, workspace=str(tmp_path))
     events: list[object] = []
 
-    with (
-        closing(Conversation(agent=agent, workspace=str(tmp_path))) as conversation,
-        patch(
-            "openhands.sdk.llm.llm.litellm_completion",
-            return_value=_model_response(tool_name, arguments),
-        ),
+    with patch(
+        "openhands.sdk.llm.llm.litellm_completion",
+        return_value=_model_response(tool_name, arguments),
     ):
         conversation.send_message(
             Message(role="user", content=[TextContent(text="Please help.")])
@@ -194,94 +189,6 @@ def _run_tool_call(
         agent.step(conversation, on_event=events.append)
 
     return events
-
-
-@pytest.fixture
-def terminal_tool():
-    terminal_type = "powershell" if os.name == "nt" else "subprocess"
-    return Tool(name=TerminalTool.name, params={"terminal_type": terminal_type})
-
-
-@pytest.mark.parametrize("summary_key", ["summary", "description"])
-def test_terminal_summary_executes(tmp_path, caplog, terminal_tool, summary_key):
-    logger_name = agent_utils.__name__
-    caplog.set_level("INFO", logger=logger_name)
-    command = "echo terminal-summary-test"
-    summary = "  Print the terminal marker  "
-    events = _run_tool_call(
-        tmp_path,
-        tool_name=TERMINAL_TOOL_NAME,
-        arguments={"command": command, "timeout": 5, summary_key: summary},
-        tool_names=(terminal_tool,),
-    )
-
-    action_event = next(e for e in events if isinstance(e, ActionEvent))
-    assert isinstance(action_event.action, TerminalAction)
-    assert action_event.action.command == command
-    assert action_event.action.timeout == 5
-    assert action_event.summary == summary
-    assert json.loads(action_event.tool_call.arguments) == {
-        "command": command,
-        "timeout": 5,
-        "summary": summary,
-    }
-    observation_event = next(e for e in events if isinstance(e, ObservationEvent))
-    assert isinstance(observation_event.observation, TerminalObservation)
-    assert observation_event.observation.exit_code == 0
-    assert "terminal-summary-test" in observation_event.observation.text
-
-    messages = [r.getMessage() for r in caplog.records if r.name == logger_name]
-    normalization_message = (
-        "Normalized terminal tool argument 'description' to 'summary'"
-    )
-    assert messages.count(normalization_message) == (summary_key == "description")
-
-
-@pytest.mark.parametrize(
-    "arguments, error_field, error_type",
-    [
-        (
-            {"description": "Alias", "summary": "Explicit"},
-            "description",
-            "extra_forbidden",
-        ),
-        ({"description": "Alias", "summary": None}, "description", "extra_forbidden"),
-        ({"description": "Alias", "unknown": True}, "unknown", "extra_forbidden"),
-        ({"description": 42}, "description", "extra_forbidden"),
-        ({"description": "Alias", "command": 42}, "command", "string_type"),
-    ],
-)
-def test_terminal_summary_preserves_validation(
-    tmp_path, terminal_tool, arguments, error_field, error_type
-):
-    events = _run_tool_call(
-        tmp_path,
-        tool_name=TERMINAL_TOOL_NAME,
-        arguments={"command": "echo terminal-summary-test", **arguments},
-        tool_names=(terminal_tool,),
-    )
-
-    error = next(e for e in events if isinstance(e, AgentErrorEvent))
-    assert error.validation_errors is not None
-    assert [(e.loc, e.type) for e in error.validation_errors] == [
-        ((error_field,), error_type)
-    ]
-    assert not any(isinstance(e, ObservationEvent) for e in events)
-
-
-def test_description_is_not_normalized_for_other_tools(tmp_path):
-    events = _run_tool_call(
-        tmp_path,
-        tool_name=FILE_EDITOR_TOOL_NAME,
-        arguments={"command": "view", "path": "file.txt", "description": "View file"},
-        tool_names=(FILE_EDITOR_TOOL_SPEC,),
-    )
-
-    error = next(e for e in events if isinstance(e, AgentErrorEvent))
-    assert error.validation_errors is not None
-    assert [(e.loc, e.type) for e in error.validation_errors] == [
-        (("description",), "extra_forbidden")
-    ]
 
 
 def test_bash_alias_executes_terminal_tool(tmp_path):

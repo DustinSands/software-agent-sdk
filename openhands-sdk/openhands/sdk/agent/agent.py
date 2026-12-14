@@ -1569,14 +1569,7 @@ class Agent(CriticMixin, ResponseDispatchMixin, AgentBase):
         security_risk: risk.SecurityRisk = risk.SecurityRisk.UNKNOWN
         try:
             # Parse arguments inside the try block so JSONDecodeError is caught.
-            arguments = parse_tool_call_arguments(
-                tool_call.arguments,
-                tool_name=(
-                    requested_tool_name
-                    if requested_tool_name in self.tools_map
-                    else None
-                ),
-            )
+            arguments = parse_tool_call_arguments(tool_call.arguments)
 
             # Normalize tool call (handles aliasing, terminal fallback, etc.)
             tool_name, arguments = normalize_tool_call(

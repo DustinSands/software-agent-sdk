@@ -290,9 +290,7 @@ def _normalize_arguments(arguments: dict[str, Any]) -> dict[str, Any]:
     return {k: v for k, v in normalized.items() if v is not None}
 
 
-def parse_tool_call_arguments(
-    raw_arguments: str, *, tool_name: str | None = None
-) -> dict[str, Any]:
+def parse_tool_call_arguments(raw_arguments: str) -> dict[str, Any]:
     """Parse tool call arguments, sanitizing raw control chars only on fallback."""
     try:
         parsed = json.loads(raw_arguments)
@@ -301,16 +299,7 @@ def parse_tool_call_arguments(
         parsed = json.loads(sanitized_args)
 
     result = parsed if isinstance(parsed, dict) else {}
-    arguments = _normalize_arguments(result)
-    # Qwen4 via NInfer can misname the terminal summary. Leave invalid values
-    # for action validation, since summary metadata itself is extracted leniently.
-    if tool_name == "terminal" and "description" in result and "summary" not in result:
-        description = result["description"]
-        if description is None or isinstance(description, str):
-            arguments.pop("description", None)
-            arguments["summary"] = description
-            logger.info("Normalized terminal tool argument 'description' to 'summary'")
-    return arguments
+    return _normalize_arguments(result)
 
 
 def _infer_file_editor_command(arguments: dict[str, Any]) -> str | None:
