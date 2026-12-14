@@ -34,10 +34,11 @@ def _make_llm() -> LLM:
 def _make_parent_conversation(
     tmp_path: Path,
     persistence_dir: str | Path | None = None,
+    *,
+    llm: LLM | None = None,
 ) -> LocalConversation:
     """Create a real (minimal) parent conversation for the manager."""
-    llm = _make_llm()
-    agent = Agent(llm=llm, tools=[])
+    agent = Agent(llm=llm or _make_llm(), tools=[])
     return LocalConversation(
         agent=agent,
         workspace=str(tmp_path),
@@ -281,6 +282,22 @@ class TestTaskManager:
         agent = manager._get_sub_agent("general-purpose")
         assert isinstance(agent, Agent)
         assert agent.llm.stream is False
+
+    def test_delegated_conversation_inherits_strict_tool_calling(self, tmp_path):
+        register_builtins_agents()
+        llm = LLM(model="openai/gpt-4o", strict_tool_calling=True)
+        manager = TaskManager()
+        parent = _make_parent_conversation(tmp_path, llm=llm)
+        try:
+            manager._ensure_parent(parent)
+            task = manager._create_task(
+                subagent_type="general-purpose", description=None
+            )
+            assert task.conversation is not None
+            assert task.conversation.agent.llm.strict_tool_calling is True
+        finally:
+            manager.close()
+            parent.close()
 
     def test_registered_agent_type(self, tmp_path):
         """A registered factory should produce the correct agent."""

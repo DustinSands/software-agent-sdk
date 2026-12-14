@@ -174,22 +174,27 @@ class ApplyPatchTool(ToolDefinition[ApplyPatchAction, ApplyPatchObservation]):
         self,
         add_security_risk_prediction: bool = False,  # noqa: ARG002 - signature match
         action_type: type | None = None,  # noqa: ARG002 - signature match
-    ) -> FunctionToolParam:  # type: ignore[override]
+        *,
+        strict: bool = False,
+    ) -> FunctionToolParam:
         """Serialize to OpenAI Responses function tool spec.
 
         GPT-5.1 tools are known server-side. We return a minimal schema to ensure
         the model includes the canonical 'patch' argument when calling this tool.
         """
+        parameters = {
+            "type": "object",
+            "properties": {"patch": {"type": "string"}},
+            "required": ["patch"],
+        }
+        if strict:
+            parameters["additionalProperties"] = False
         return {
             "type": "function",
             "name": self.name,
-            "parameters": {
-                "type": "object",
-                "properties": {"patch": {"type": "string"}},
-                "required": ["patch"],
-            },
-            "strict": False,
-        }  # type: ignore[return-value]
+            "parameters": parameters,
+            "strict": strict,
+        }
 
 
 register_tool(ApplyPatchTool.name, ApplyPatchTool)

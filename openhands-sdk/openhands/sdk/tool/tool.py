@@ -20,6 +20,7 @@ from jsonschema.exceptions import (
     SchemaError,
     ValidationError as JSONSchemaValidationError,
 )
+from jsonschema.validators import validator_for
 from litellm import (
     ChatCompletionToolParam,
     ChatCompletionToolParamFunctionChunk,
@@ -722,6 +723,8 @@ class ToolDefinition[ActionT, ObservationT](DiscriminatedUnionMixin, ABC):
         self,
         add_security_risk_prediction: bool = False,
         action_type: type[Schema] | None = None,
+        *,
+        strict: bool = False,
     ) -> dict[str, Any]:
         action_type = action_type or self.action_type
 
@@ -733,9 +736,23 @@ class ToolDefinition[ActionT, ObservationT](DiscriminatedUnionMixin, ABC):
             action_type = create_action_type_with_risk(action_type)
 
         # Always add summary field for transparency and explainability
+        adds_summary = "summary" not in action_type.model_fields
         action_type = _create_action_type_with_summary(action_type)
 
-        schema = self._merge_response_schema(action_type.to_mcp_schema())
+        if strict:
+            schema = action_type._tool_json_schema(preserve_constraints=True)
+            if adds_summary and (
+                summary := schema.get("properties", {}).get("summary")
+            ):
+                # SDK metadata already treats null and omission alike. Keep the
+                # optional wire field a string for providers with a raw string codec.
+                schema["properties"]["summary"] = {
+                    "type": "string",
+                    "description": summary["description"],
+                }
+        else:
+            schema = action_type.to_mcp_schema()
+        schema = self._merge_response_schema(schema)
         _prioritize_schema_fields(
             schema=schema,
             priority=("security_risk", "summary"),
@@ -765,10 +782,42 @@ class ToolDefinition[ActionT, ObservationT](DiscriminatedUnionMixin, ABC):
             merged["additionalProperties"] = False
         return merged
 
+    def _function_parameters(
+        self,
+        add_security_risk_prediction: bool,
+        action_type: type[Schema] | None,
+        strict: bool,
+    ) -> dict[str, Any]:
+        if not strict:
+            return self._get_tool_schema(add_security_risk_prediction, action_type)
+
+        schema = self._get_tool_schema(
+            add_security_risk_prediction, action_type, strict=True
+        )
+        if (
+            schema.get("type") != "object"
+            or schema.get("additionalProperties") is not False
+        ):
+            raise ValueError(
+                f"Tool '{self.name}' is incompatible with strict tool calling. "
+                "The parameter root must declare type='object' and "
+                "additionalProperties=false."
+            )
+        try:
+            validator_for(schema).check_schema(schema)
+        except SchemaError as exc:
+            raise ValueError(
+                f"Tool '{self.name}' has an invalid schema for strict tool calling "
+                f"at {exc.json_path}: {exc.message}"
+            ) from exc
+        return schema
+
     def to_openai_tool(
         self,
         add_security_risk_prediction: bool = False,
         action_type: type[Schema] | None = None,
+        *,
+        strict: bool = False,
     ) -> ChatCompletionToolParam:
         """Convert a Tool to an OpenAI tool.
 
@@ -780,27 +829,29 @@ class ToolDefinition[ActionT, ObservationT](DiscriminatedUnionMixin, ABC):
             action_type: Optionally override the action_type to use for the schema.
                 This is useful for MCPTool to use a dynamically created action type
                 based on the tool's input schema.
+            strict: Request provider enforcement of the full parameter schema.
 
         Note:
             Summary field is always added to the schema for transparency and
             explainability of agent actions.
         """
-        return ChatCompletionToolParam(
-            type="function",
-            function=ChatCompletionToolParamFunctionChunk(
-                name=self.name,
-                description=self.description,
-                parameters=self._get_tool_schema(
-                    add_security_risk_prediction,
-                    action_type,
-                ),
+        function = ChatCompletionToolParamFunctionChunk(
+            name=self.name,
+            description=self.description,
+            parameters=self._function_parameters(
+                add_security_risk_prediction, action_type, strict
             ),
         )
+        if strict:
+            function["strict"] = True
+        return ChatCompletionToolParam(type="function", function=function)
 
     def to_responses_tool(
         self,
         add_security_risk_prediction: bool = False,
         action_type: type[Schema] | None = None,
+        *,
+        strict: bool = False,
     ) -> FunctionToolParam:
         """Convert a Tool to a Responses API function tool (LiteLLM typed).
 
@@ -810,6 +861,7 @@ class ToolDefinition[ActionT, ObservationT](DiscriminatedUnionMixin, ABC):
         Args:
             add_security_risk_prediction: Whether to add a `security_risk` field
             action_type: Optional override for the action type
+            strict: Request provider enforcement of the full parameter schema.
 
         Note:
             Summary field is always added to the schema for transparency and
@@ -820,11 +872,10 @@ class ToolDefinition[ActionT, ObservationT](DiscriminatedUnionMixin, ABC):
             "type": "function",
             "name": self.name,
             "description": self.description,
-            "parameters": self._get_tool_schema(
-                add_security_risk_prediction,
-                action_type,
+            "parameters": self._function_parameters(
+                add_security_risk_prediction, action_type, strict
             ),
-            "strict": False,
+            "strict": strict,
         }
 
     @classmethod

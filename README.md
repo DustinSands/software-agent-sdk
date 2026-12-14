@@ -80,6 +80,13 @@ print("All done!")
 For installation instructions and detailed setup, see the [Getting Started Guide](https://docs.openhands.dev/sdk/getting-started).
 For local development from this repository, run `make build` to install the workspace dependencies and pre-commit hooks.
 
+On compatible OpenAI-style endpoints, set `LLM(..., strict_tool_calling=True)`
+to request schema enforcement for native tool calls while keeping automatic tool
+selection. The setting defaults to `False` and is saved in LLM profiles.
+The endpoint must support strict enforcement and accept the tools' JSON Schemas.
+See the [LLM Profile Store guide](https://docs.openhands.dev/sdk/guides/llm-profile-store)
+for configuration details.
+
 ## Repository boundaries
 
 This repository owns the canonical Python SDK and Agent Server implementation as well as the browser-compatible [TypeScript client](clients/typescript/). It owns agents, tools, conversations, workspaces, events, the REST/WebSocket API, and typed client access to that API. [`OpenHands/OpenHands`](https://github.com/OpenHands/OpenHands) consumes the TypeScript client as Agent Canvas, while [`OpenHands/automation`](https://github.com/OpenHands/automation) owns scheduling, webhooks, run history, and dispatching. The SDK/Agent Server executes the conversations dispatched by automation.

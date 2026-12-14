@@ -461,6 +461,8 @@ class MCPToolDefinition(ToolDefinition[MCPToolAction, MCPToolObservation]):
         self,
         add_security_risk_prediction: bool = False,
         action_type: type[Schema] | None = None,  # noqa: ARG002
+        *,
+        strict: bool = False,
     ) -> dict[str, Any]:
         """Build the LLM-facing schema from the raw MCP inputSchema.
 
@@ -474,9 +476,8 @@ class MCPToolDefinition(ToolDefinition[MCPToolAction, MCPToolObservation]):
         See: https://github.com/OpenHands/software-agent-sdk/issues/3955
         """
         schema = copy.deepcopy(self.mcp_tool.input_schema)
-        # Resolve any $ref / anyOf nodes (unlikely in raw MCP schemas but
-        # keeps the contract consistent with the parent implementation).
-        schema = _process_schema_node(schema, schema.get("$defs", {}))
+        if not strict:
+            schema = _process_schema_node(schema, schema.get("$defs", {}))
 
         schema.setdefault("properties", {})
 
@@ -517,6 +518,8 @@ class MCPToolDefinition(ToolDefinition[MCPToolAction, MCPToolObservation]):
         self,
         add_security_risk_prediction: bool = False,
         action_type: type[Schema] | None = None,
+        *,
+        strict: bool = False,
     ) -> ChatCompletionToolParam:
         """Convert a Tool to an OpenAI tool.
 
@@ -540,12 +543,15 @@ class MCPToolDefinition(ToolDefinition[MCPToolAction, MCPToolObservation]):
         assert self.name == self.mcp_tool.name
         return super().to_openai_tool(
             add_security_risk_prediction=add_security_risk_prediction,
+            strict=strict,
         )
 
     def to_responses_tool(
         self,
         add_security_risk_prediction: bool = False,
         action_type: type[Schema] | None = None,
+        *,
+        strict: bool = False,
     ) -> FunctionToolParam:
         """Convert a Tool to a Responses API function tool.
 
@@ -567,4 +573,5 @@ class MCPToolDefinition(ToolDefinition[MCPToolAction, MCPToolObservation]):
         assert self.name == self.mcp_tool.name
         return super().to_responses_tool(
             add_security_risk_prediction=add_security_risk_prediction,
+            strict=strict,
         )

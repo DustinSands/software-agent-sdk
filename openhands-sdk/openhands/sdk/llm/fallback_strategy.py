@@ -108,14 +108,15 @@ class FallbackStrategy(BaseModel):
                 f"{remaining} fallback(s) remaining"
             )
             try:
-                fallback = fb.model_copy(
-                    update={
-                        "usage_id": primary.usage_id
-                        if primary is not None
-                        else fb.usage_id,
-                        "fallback_strategy": None,
-                    }
-                )
+                updates = {
+                    "usage_id": primary.usage_id
+                    if primary is not None
+                    else fb.usage_id,
+                    "fallback_strategy": None,
+                }
+                if primary is not None and primary.strict_tool_calling:
+                    updates["strict_tool_calling"] = True
+                fallback = fb.model_copy(update=updates)
                 metrics_before = (
                     fallback.metrics.deep_copy() if primary is None else None
                 )

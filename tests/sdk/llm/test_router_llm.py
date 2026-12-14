@@ -71,6 +71,13 @@ def test_router_auto_selects_and_records_selected_route_name():
     assert router.active_llm is router.llms_for_routing["first"]
 
 
+def test_router_strict_tool_calling_applies_to_selected_route():
+    router = _router().model_copy(update={"strict_tool_calling": True})
+
+    assert router._routed_llm(_message()).strict_tool_calling is True
+    assert router.llms_for_routing["first"].strict_tool_calling is False
+
+
 def test_router_manual_switch_returns_copy_and_routes_to_key():
     router = _router()
 

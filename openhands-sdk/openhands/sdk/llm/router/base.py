@@ -218,6 +218,8 @@ class RouterLLM(LLM):
     def _routed_llm(self, messages: list[Message]) -> LLM:
         selected_route_name, selected_llm = self._select_llm(messages)
         logger.info("RouterLLM routing to %s...", selected_route_name)
+        if self.strict_tool_calling and not selected_llm.strict_tool_calling:
+            return selected_llm.model_copy(update={"strict_tool_calling": True})
         return selected_llm
 
     def generate(

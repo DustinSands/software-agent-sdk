@@ -12,6 +12,7 @@ from openhands.sdk.event import ActionEvent, MessageEvent
 from openhands.sdk.io import LocalFileStore
 from openhands.sdk.llm import ImageContent, Message, MessageToolCall, TextContent
 from openhands.sdk.llm.exceptions import LLMBadRequestError
+from openhands.tools.terminal.definition import TerminalAction, TerminalTool
 
 
 IMAGE = (
@@ -56,12 +57,44 @@ def endpoint():
                     "stop_reason": "end_turn",
                     "usage": {"input_tokens": 1, "output_tokens": 1},
                 }
+            if self.path.endswith("/responses"):
+                response = {
+                    "id": "resp_wire_test",
+                    "object": "response",
+                    "created_at": 1,
+                    "model": body["model"],
+                    "status": "completed",
+                    "output": [
+                        {
+                            "id": "msg_wire_test",
+                            "type": "message",
+                            "role": "assistant",
+                            "status": "completed",
+                            "content": [
+                                {"type": "output_text", "text": "ok", "annotations": []}
+                            ],
+                        }
+                    ],
+                    "usage": {"input_tokens": 1, "output_tokens": 1, "total_tokens": 2},
+                }
+            status = 200
+            if self.path.startswith("/reject-schema/"):
+                status = 400
+                response = {
+                    "error": {
+                        "message": (
+                            "Invalid schema for function terminal: "
+                            "timeout must be required"
+                        ),
+                        "type": "invalid_request_error",
+                    }
+                }
             content_type = "application/json"
             if self.path == "/reasoning/v1/chat/completions":
                 content_type, payload = _reasoning_response(body, len(requests))
             else:
                 payload = json.dumps(response).encode()
-            self.send_response(200)
+            self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
@@ -79,6 +112,69 @@ def endpoint():
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("api_mode", ["chat", "responses"])
+@pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("use_async", [False, True])
+@pytest.mark.parametrize("provider", ["openai", "litellm_proxy"])
+async def test_strict_tool_calling_on_the_wire(
+    endpoint, api_mode, strict, use_async, provider
+):
+    base, requests = endpoint
+    llm = LLM(
+        model=f"{provider}/self-hosted-model",
+        base_url=base,
+        api_key="local-test",
+        api_mode=api_mode,
+        strict_tool_calling=strict,
+        num_retries=0,
+    )
+    terminal = TerminalTool(description="Run a command", action_type=TerminalAction)
+    request = {
+        "messages": [
+            Message(role="system", content=[TextContent(text="You are an assistant.")]),
+            Message(role="user", content=[TextContent(text="Reply OK.")]),
+        ],
+        "tools": [terminal],
+    }
+    if use_async:
+        result = await llm.agenerate(**request)
+    else:
+        result = llm.generate(**request)
+
+    assert not result.message.tool_calls
+    (body,) = requests
+    (tool,) = body["tools"]
+    if api_mode == "chat":
+        assert tool == terminal.to_openai_tool(strict=strict)
+        assert ("strict" in tool["function"]) == strict
+        assert body.get("tool_choice") == ("auto" if strict else None)
+    else:
+        assert tool == terminal.to_responses_tool(strict=strict)
+        assert tool["strict"] is strict
+        assert body["tool_choice"] == "auto"
+
+
+def test_strict_tool_calling_reports_provider_schema_rejection(endpoint):
+    base, requests = endpoint
+    llm = LLM(
+        model="openai/self-hosted-model",
+        base_url=base.removesuffix("/v1") + "/reject-schema/v1",
+        api_key="local-test",
+        api_mode="chat",
+        strict_tool_calling=True,
+        num_retries=0,
+    )
+    messages = [Message(role="system", content=[TextContent(text="Assist the user.")])]
+    tool = TerminalTool(description="Run a command", action_type=TerminalAction)
+
+    with pytest.raises(LLMBadRequestError, match="terminal: timeout must be required"):
+        llm.generate(messages, tools=[tool])
+
+    (body,) = requests
+    assert body["tools"][0]["function"]["strict"] is True
 
 
 def _reasoning_response(body, request_number: int) -> tuple[str, bytes]:

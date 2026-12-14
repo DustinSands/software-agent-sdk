@@ -267,6 +267,8 @@ class ClientTool(ToolDefinition[Action, ClientToolObservation]):
         self,
         add_security_risk_prediction: bool = False,
         action_type: type[Schema] | None = None,
+        *,
+        strict: bool = False,
     ) -> dict[str, Any]:
         """Build the provider-facing schema from the original client schema.
 
@@ -294,7 +296,7 @@ class ClientTool(ToolDefinition[Action, ClientToolObservation]):
         merged.setdefault("type", "object")
         props = merged.setdefault("properties", {})
         for meta in ("security_risk", "summary"):
-            if meta in sdk_props:
+            if meta in sdk_props and (not strict or meta not in props):
                 props[meta] = sdk_props[meta]
                 if meta in sdk_required:
                     required = merged.setdefault("required", [])

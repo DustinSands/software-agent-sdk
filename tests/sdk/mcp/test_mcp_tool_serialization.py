@@ -47,6 +47,26 @@ def test_mcp_tool_json_serialization_deserialization() -> None:
     assert deserialized_tool.model_dump() == mcp_tool.model_dump()
 
 
+def test_mcp_tool_strict_schema_preserves_original_constraints() -> None:
+    schema = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "limit": {"type": "integer", "minimum": 1, "default": 10},
+        },
+    }
+    definition = mcp.types.Tool(name="search", input_schema=schema)
+    (tool,) = MCPToolDefinition.create(definition, Mock(spec=MCPClient))
+
+    chat = tool.to_openai_tool(strict=True)["function"]
+    responses = tool.to_responses_tool(strict=True)
+    assert chat.get("strict") is responses["strict"] is True
+    parameters = chat.get("parameters")
+    assert parameters is not None and parameters == responses["parameters"]
+    assert parameters["properties"]["limit"] == schema["properties"]["limit"]
+    assert "required" not in parameters
+
+
 def test_mcp_tool_polymorphic_behavior() -> None:
     """Test MCPTool polymorphic behavior using Tool base class."""
     # Create mock MCP tool and client

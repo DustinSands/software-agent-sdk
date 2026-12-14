@@ -5,7 +5,8 @@ import tempfile
 from uuid import uuid4
 
 import pytest
-from pydantic import SecretStr
+from jsonschema import Draft202012Validator
+from pydantic import SecretStr, ValidationError
 
 from openhands.sdk.agent import Agent
 from openhands.sdk.conversation.state import ConversationState
@@ -107,6 +108,42 @@ def test_bash_tool_to_openai_tool():
         assert openai_tool["function"]["name"] == "terminal"
         assert "description" in openai_tool["function"]
         assert "parameters" in openai_tool["function"]
+
+
+@pytest.mark.parametrize("add_risk", [False, True])
+def test_terminal_strict_schema_preserves_action_arguments(add_risk):
+    tool = TerminalTool(description="Run a command", action_type=TerminalAction)
+    out = tool.to_responses_tool(strict=True, add_security_risk_prediction=add_risk)
+
+    assert out["strict"] is True
+    schema = out["parameters"]
+    assert schema is not None
+    assert schema["additionalProperties"] is False
+    assert schema["required"] == ["command"]
+    props = schema["properties"]
+    assert isinstance(props, dict)
+    assert props["summary"]["type"] == "string"
+    assert props["is_input"]["default"] is False
+    assert props["reset"]["default"] is False
+    assert props["timeout"]["default"] is None
+    assert ("security_risk" in props) == add_risk
+
+    validator = Draft202012Validator(schema)
+    for arguments in [
+        {"command": "pwd"},
+        {"command": "pwd", "timeout": None},
+        {"command": "pwd", "timeout": 0.5},
+    ]:
+        assert validator.is_valid(arguments)
+        action = tool.action_from_arguments(arguments)
+        assert isinstance(action, TerminalAction)
+        assert action.timeout == arguments.get("timeout")
+        assert action.is_input is action.reset is False
+
+    invalid = {"command": "pwd", "timeout": -1}
+    assert not validator.is_valid(invalid)
+    with pytest.raises(ValidationError, match="timeout"):
+        tool.action_from_arguments(invalid)
 
 
 @pytest.mark.skipif(

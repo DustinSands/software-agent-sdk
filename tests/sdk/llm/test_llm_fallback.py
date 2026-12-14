@@ -31,6 +31,7 @@ from openhands.sdk.llm.exceptions import (
     LLMServiceUnavailableError,
 )
 from openhands.sdk.llm.llm_profile_store import LLMProfileStore
+from openhands.sdk.tool.builtins.finish import FinishAction, FinishTool
 from openhands.sdk.utils.cipher import Cipher
 
 
@@ -89,8 +90,9 @@ def test_primary_succeeds_fallback_not_tried(mock_comp):
     assert mock_comp.call_count == 1
 
 
+@pytest.mark.parametrize("strict", [False, True])
 @patch("openhands.sdk.llm.llm.litellm_completion")
-def test_fallback_succeeds_after_primary_transient_failure(mock_comp):
+def test_fallback_succeeds_after_primary_transient_failure(mock_comp, strict):
     primary_error = APIConnectionError(
         message="connection reset", llm_provider="openai", model="gpt-4o"
     )
@@ -102,15 +104,19 @@ def test_fallback_succeeds_after_primary_transient_failure(mock_comp):
 
     mock_comp.side_effect = side_effect
 
-    fb = _get_llm("fallback-model")
+    fb = _get_llm("openai/fallback-model")
     strategy = FallbackStrategy(fallback_llms=["fallback-profile"])
-    primary = _get_llm("gpt-4o", fallback_strategy=strategy)
+    primary = _get_llm("gpt-4o", fallback_strategy=strategy, strict_tool_calling=strict)
     _patch_resolve(primary, [fb])
 
-    resp = primary.completion(_MSGS)
+    tool = FinishTool(description="Finish", action_type=FinishAction)
+    messages = [Message(role="system", content=[TextContent(text="Assist the user.")])]
+    resp = primary.completion(messages, tools=[tool])
     content = resp.message.content[0]
     assert isinstance(content, TextContent)
     assert content.text == "fallback ok"
+    assert mock_comp.call_args.kwargs["tools"] == [tool.to_openai_tool(strict=strict)]
+    assert fb.strict_tool_calling is False
 
 
 @patch("openhands.sdk.llm.llm.litellm_completion")

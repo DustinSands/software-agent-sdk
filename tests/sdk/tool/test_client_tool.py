@@ -115,6 +115,35 @@ def test_from_spec_basic():
     assert tool.observation_type is ClientToolObservation
 
 
+def test_strict_tool_preserves_client_schema_with_nested_open_object():
+    parameters = {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "query": {"type": "string"},
+            "options": {
+                "type": "object",
+                "properties": {"limit": {"type": "integer", "default": 10}},
+                "additionalProperties": {"type": "string"},
+            },
+        },
+        "required": ["query"],
+    }
+    spec = ClientToolSpec(name="search", description="Search", parameters=parameters)
+    tool = ClientTool.from_spec(spec)
+
+    out = tool.to_responses_tool(strict=True)
+
+    assert out["strict"] is True
+    schema = out["parameters"]
+    assert schema is not None
+    assert schema["required"] == ["query"]
+    props = schema["properties"]
+    assert isinstance(props, dict)
+    assert props["options"] == spec.parameters["properties"]["options"]
+    assert "summary" not in spec.parameters["properties"]
+
+
 def test_from_spec_default_annotations_unset():
     """Without explicit annotations, client tools are left annotation-less.
 

@@ -220,10 +220,17 @@ class Schema(DiscriminatedUnionMixin):
     @classmethod
     def to_mcp_schema(cls) -> dict[str, Any]:
         """Convert to JSON schema format compatible with MCP."""
+        return cls._tool_json_schema()
+
+    @classmethod
+    def _tool_json_schema(cls, *, preserve_constraints: bool = False) -> dict[str, Any]:
         full_schema = cls.model_json_schema()
-        # This will get rid of all "anyOf" in the schema,
-        # so it is fully compatible with MCP tool schema
-        result = _process_schema_node(full_schema, full_schema.get("$defs", {}))
+        defs = full_schema.get("$defs", {})
+        result = (
+            full_schema
+            if preserve_constraints
+            else _process_schema_node(full_schema, defs)
+        )
 
         # Remove discriminator fields from properties (not for LLM)
         # Need to exclude both regular fields and computed fields (like 'kind')
@@ -248,9 +255,9 @@ class Schema(DiscriminatedUnionMixin):
         if alias_specs:
             result.setdefault("properties", {})
             for alias, spec in alias_specs.items():
-                result["properties"][alias] = _process_schema_node(
-                    copy.deepcopy(spec),
-                    full_schema.get("$defs", {}),
+                spec = copy.deepcopy(spec)
+                result["properties"][alias] = (
+                    spec if preserve_constraints else _process_schema_node(spec, defs)
                 )
 
             alias_required: set[str] = cls.mcp_schema_alias_required

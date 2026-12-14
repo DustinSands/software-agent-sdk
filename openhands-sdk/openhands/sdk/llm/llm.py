@@ -23,6 +23,7 @@ from typing import (
     ClassVar,
     Literal,
     Self,
+    TypedDict,
     TypeVar,
     get_args,
     get_origin,
@@ -245,6 +246,10 @@ LLM_SECRET_FIELDS: Final[tuple[str, ...]] = (
 LLM_PROFILE_SCHEMA_VERSION: Final[int] = 1
 
 _T = TypeVar("_T")
+
+
+class _ToolSerializationOptions(TypedDict, total=False):
+    strict: bool
 
 
 def __getattr__(name: str) -> Any:
@@ -587,6 +592,15 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
     native_tool_calling: bool = Field(
         default=True,
         description="Whether to use native tool calling.",
+        json_schema_extra=field_meta(),
+    )
+    strict_tool_calling: bool = Field(
+        default=False,
+        description=(
+            "Request strict function argument schemas on OpenAI-compatible APIs. "
+            "Requires native tool calling and an endpoint that supports strict "
+            "enforcement of the tools' schemas."
+        ),
         json_schema_extra=field_meta(),
     )
     force_string_serializer: bool | None = Field(
@@ -1554,6 +1568,42 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         )
         return completed_resp
 
+    def _strict_tool_options(
+        self, tools: Sequence[ToolDefinition] | None, kwargs: dict[str, Any]
+    ) -> _ToolSerializationOptions:
+        if not self.strict_tool_calling or not tools:
+            return {}
+        if not self.native_tool_calling:
+            raise ValueError("strict_tool_calling requires native_tool_calling=True")
+
+        assert self._provider_info is not None
+        provider = kwargs.get("custom_llm_provider", self._provider_info.name)
+        if provider not in {
+            "openai",
+            "azure",
+            "litellm_proxy",
+            "openrouter",
+        }:
+            raise ValueError(
+                f"strict_tool_calling requires an OpenAI-compatible transport. "
+                f"LiteLLM provider {provider!r} is unsupported."
+            )
+        extra_body = self.litellm_extra_body or kwargs.get("extra_body") or {}
+        if "tools" in extra_body:
+            raise ValueError(
+                "strict_tool_calling cannot be combined with extra_body.tools"
+            )
+        return {"strict": True}
+
+    @staticmethod
+    def _check_strict_tools(functions: Iterable[Mapping[str, object]]) -> None:
+        for function in functions:
+            if function.get("strict") is not True:
+                raise ValueError(
+                    f"Tool {function.get('name')!r} did not serialize strict=True. "
+                    "Its serializer must support strict_tool_calling."
+                )
+
     def _prepare_completion_params(
         self,
         messages: list[Message],
@@ -1645,12 +1695,17 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         # Convert Tool objects to ChatCompletionToolParam once here
         cc_tools: list[ChatCompletionToolParam] = []
         if tools:
+            strict_options = self._strict_tool_options(tools, kwargs)
             cc_tools = [
                 t.to_openai_tool(
                     add_security_risk_prediction=add_security_risk_prediction,
+                    **strict_options,
                 )
                 for t in tools
             ]
+            if strict_options:
+                self._check_strict_tools(tool["function"] for tool in cc_tools)
+                kwargs.setdefault("tool_choice", "auto")
 
         use_mock_tools = self.should_mock_tool_calls(cc_tools)
         if use_mock_tools:
@@ -1807,16 +1862,20 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
 
         # Convert Tool objects to Responses ToolParam
         # (Responses path always supports function tools)
+        strict_options = self._strict_tool_options(tools, kwargs)
         resp_tools = (
             [
                 t.to_responses_tool(
                     add_security_risk_prediction=add_security_risk_prediction,
+                    **strict_options,
                 )
                 for t in tools
             ]
             if tools
             else None
         )
+        if strict_options and resp_tools is not None:
+            self._check_strict_tools(resp_tools)
 
         # Normalize/override Responses kwargs consistently
         call_kwargs = select_responses_options(
@@ -3537,9 +3596,13 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             "Message objects now include serialized tool calls in token counting"
         )
         formatted_messages = self.format_messages_for_llm(messages)
+        strict_options: _ToolSerializationOptions = (
+            {"strict": True} if self.strict_tool_calling else {}
+        )
         cc_tools = [
             tool.to_openai_tool(
                 add_security_risk_prediction=add_security_risk_prediction,
+                **strict_options,
             )
             for tool in tools or []
         ]

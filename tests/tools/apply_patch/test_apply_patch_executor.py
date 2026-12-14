@@ -3,7 +3,11 @@ from pathlib import Path
 
 import pytest
 
-from openhands.tools.apply_patch.definition import ApplyPatchAction, ApplyPatchExecutor
+from openhands.tools.apply_patch.definition import (
+    ApplyPatchAction,
+    ApplyPatchExecutor,
+    ApplyPatchTool,
+)
 
 
 @pytest.fixture()
@@ -15,6 +19,21 @@ def tmp_ws(tmp_path: Path) -> Path:
 def run_exec(ws: Path, patch: str):
     ex = ApplyPatchExecutor(workspace_root=str(ws))
     return ex(ApplyPatchAction(patch=patch))
+
+
+def test_apply_patch_has_a_strict_responses_schema():
+    tool = ApplyPatchTool(description="Apply a patch", action_type=ApplyPatchAction)
+    default = tool.to_responses_tool()
+    strict = tool.to_responses_tool(strict=True)
+
+    assert default["strict"] is False
+    assert strict["strict"] is True
+    assert strict["parameters"] == {
+        "type": "object",
+        "properties": {"patch": {"type": "string"}},
+        "required": ["patch"],
+        "additionalProperties": False,
+    }
 
 
 def test_create_modify_delete(tmp_ws: Path):
