@@ -302,20 +302,14 @@ def parse_tool_call_arguments(
 
     result = parsed if isinstance(parsed, dict) else {}
     arguments = _normalize_arguments(result)
-    # Qwen4 via NInfer can misname the terminal summary with ``description``,
-    # which the action schema forbids as an extra field. Drop it whenever it is
-    # a usable value, promoting it to ``summary`` only when no summary value was
-    # supplied. Invalid (non-string) values are left in place so action
-    # validation still reports them.
-    if tool_name == "terminal" and "description" in result:
+    # Qwen4 via NInfer can misname the terminal summary. Leave invalid values
+    # for action validation, since summary metadata itself is extracted leniently.
+    if tool_name == "terminal" and "description" in result and "summary" not in result:
         description = result["description"]
         if description is None or isinstance(description, str):
             arguments.pop("description", None)
-            if result.get("summary") is None:
-                arguments["summary"] = description
-                logger.info(
-                    "Normalized terminal tool argument 'description' to 'summary'"
-                )
+            arguments["summary"] = description
+            logger.info("Normalized terminal tool argument 'description' to 'summary'")
     return arguments
 
 
