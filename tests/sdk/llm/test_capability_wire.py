@@ -117,10 +117,11 @@ def endpoint():
 @pytest.mark.asyncio
 @pytest.mark.parametrize("api_mode", ["chat", "responses"])
 @pytest.mark.parametrize("strict", [False, True])
+@pytest.mark.parametrize("add_summary", [False, True])
 @pytest.mark.parametrize("use_async", [False, True])
 @pytest.mark.parametrize("provider", ["openai", "litellm_proxy"])
 async def test_strict_tool_calling_on_the_wire(
-    endpoint, api_mode, strict, use_async, provider
+    endpoint, api_mode, strict, add_summary, use_async, provider
 ):
     base, requests = endpoint
     llm = LLM(
@@ -138,6 +139,7 @@ async def test_strict_tool_calling_on_the_wire(
             Message(role="user", content=[TextContent(text="Reply OK.")]),
         ],
         "tools": [terminal],
+        "add_summary": add_summary,
     }
     if use_async:
         result = await llm.agenerate(**request)
@@ -148,13 +150,18 @@ async def test_strict_tool_calling_on_the_wire(
     (body,) = requests
     (tool,) = body["tools"]
     if api_mode == "chat":
-        assert tool == terminal.to_openai_tool(strict=strict)
+        assert tool == terminal.to_openai_tool(add_summary=add_summary, strict=strict)
+        parameters = tool["function"]["parameters"]
         assert ("strict" in tool["function"]) == strict
         assert body.get("tool_choice") == ("auto" if strict else None)
     else:
-        assert tool == terminal.to_responses_tool(strict=strict)
+        assert tool == terminal.to_responses_tool(
+            add_summary=add_summary, strict=strict
+        )
+        parameters = tool["parameters"]
         assert tool["strict"] is strict
         assert body["tool_choice"] == "auto"
+    assert ("summary" in parameters["properties"]) is add_summary
 
 
 def test_strict_tool_calling_reports_provider_schema_rejection(endpoint):

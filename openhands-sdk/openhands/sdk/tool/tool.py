@@ -723,6 +723,7 @@ class ToolDefinition[ActionT, ObservationT](DiscriminatedUnionMixin, ABC):
         self,
         add_security_risk_prediction: bool = False,
         action_type: type[Schema] | None = None,
+        add_summary: bool = True,
         *,
         strict: bool = False,
     ) -> dict[str, Any]:
@@ -735,9 +736,9 @@ class ToolDefinition[ActionT, ObservationT](DiscriminatedUnionMixin, ABC):
         if add_security_risk_prediction:
             action_type = create_action_type_with_risk(action_type)
 
-        # Always add summary field for transparency and explainability
-        adds_summary = "summary" not in action_type.model_fields
-        action_type = _create_action_type_with_summary(action_type)
+        adds_summary = add_summary and "summary" not in action_type.model_fields
+        if adds_summary:
+            action_type = _create_action_type_with_summary(action_type)
 
         if strict:
             schema = action_type._tool_json_schema(preserve_constraints=True)
@@ -786,13 +787,19 @@ class ToolDefinition[ActionT, ObservationT](DiscriminatedUnionMixin, ABC):
         self,
         add_security_risk_prediction: bool,
         action_type: type[Schema] | None,
+        add_summary: bool,
         strict: bool,
     ) -> dict[str, Any]:
         if not strict:
-            return self._get_tool_schema(add_security_risk_prediction, action_type)
+            return self._get_tool_schema(
+                add_security_risk_prediction, action_type, add_summary=add_summary
+            )
 
         schema = self._get_tool_schema(
-            add_security_risk_prediction, action_type, strict=True
+            add_security_risk_prediction,
+            action_type,
+            add_summary=add_summary,
+            strict=True,
         )
         if (
             schema.get("type") != "object"
@@ -816,6 +823,7 @@ class ToolDefinition[ActionT, ObservationT](DiscriminatedUnionMixin, ABC):
         self,
         add_security_risk_prediction: bool = False,
         action_type: type[Schema] | None = None,
+        add_summary: bool = True,
         *,
         strict: bool = False,
     ) -> ChatCompletionToolParam:
@@ -829,17 +837,14 @@ class ToolDefinition[ActionT, ObservationT](DiscriminatedUnionMixin, ABC):
             action_type: Optionally override the action_type to use for the schema.
                 This is useful for MCPTool to use a dynamically created action type
                 based on the tool's input schema.
+            add_summary: Whether to add the SDK `summary` field to the schema.
             strict: Request provider enforcement of the full parameter schema.
-
-        Note:
-            Summary field is always added to the schema for transparency and
-            explainability of agent actions.
         """
         function = ChatCompletionToolParamFunctionChunk(
             name=self.name,
             description=self.description,
             parameters=self._function_parameters(
-                add_security_risk_prediction, action_type, strict
+                add_security_risk_prediction, action_type, add_summary, strict
             ),
         )
         if strict:
@@ -850,6 +855,7 @@ class ToolDefinition[ActionT, ObservationT](DiscriminatedUnionMixin, ABC):
         self,
         add_security_risk_prediction: bool = False,
         action_type: type[Schema] | None = None,
+        add_summary: bool = True,
         *,
         strict: bool = False,
     ) -> FunctionToolParam:
@@ -861,11 +867,8 @@ class ToolDefinition[ActionT, ObservationT](DiscriminatedUnionMixin, ABC):
         Args:
             add_security_risk_prediction: Whether to add a `security_risk` field
             action_type: Optional override for the action type
+            add_summary: Whether to add the SDK `summary` field to the schema.
             strict: Request provider enforcement of the full parameter schema.
-
-        Note:
-            Summary field is always added to the schema for transparency and
-            explainability of agent actions.
         """
 
         return {
@@ -873,7 +876,7 @@ class ToolDefinition[ActionT, ObservationT](DiscriminatedUnionMixin, ABC):
             "name": self.name,
             "description": self.description,
             "parameters": self._function_parameters(
-                add_security_risk_prediction, action_type, strict
+                add_security_risk_prediction, action_type, add_summary, strict
             ),
             "strict": strict,
         }

@@ -17,6 +17,7 @@ from openhands.sdk.tool import (
     ToolExecutor,
     register_tool,
 )
+from openhands.sdk.tool.schema import Schema
 from openhands.sdk.tool.tool import FunctionToolParam
 
 from .core import Commit, DiffError, process_patch
@@ -173,7 +174,8 @@ class ApplyPatchTool(ToolDefinition[ApplyPatchAction, ApplyPatchObservation]):
     def to_responses_tool(
         self,
         add_security_risk_prediction: bool = False,  # noqa: ARG002 - signature match
-        action_type: type | None = None,  # noqa: ARG002 - signature match
+        action_type: type[Schema] | None = None,  # noqa: ARG002 - signature match
+        add_summary: bool = True,  # noqa: ARG002 - signature match
         *,
         strict: bool = False,
     ) -> FunctionToolParam:
