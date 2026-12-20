@@ -275,10 +275,9 @@ def test_cache_size_limit(encoding_manager, temp_file):
 
 
 @pytest.fixture
-def temp_non_utf8_file():
+def temp_non_utf8_file(tmp_path):
     """Create a temporary file with cp1251 encoding for testing."""
-    fd, path = tempfile.mkstemp()
-    os.close(fd)
+    path = tmp_path / "cp1251.txt"
 
     # Create a file with cp1251 encoding containing Russian text
     with open(path, "wb") as f:
@@ -288,8 +287,7 @@ def temp_non_utf8_file():
         f.write("numbers = [1, 2, 3, 4, 5]\n".encode("cp1251"))
         f.write('message = "Это тестовая строка"\n'.encode("cp1251"))
 
-    yield Path(path)
-    os.unlink(path)
+    return path
 
 
 def test_view_non_utf8_file(temp_non_utf8_file):
@@ -414,6 +412,7 @@ def test_write_failure_leaves_original_file_intact(temp_non_utf8_file, monkeypat
     """Regression: a failure during the write must leave the original file
     untouched (atomic write) and not leave a stray temp file behind."""
     before = temp_non_utf8_file.read_bytes()
+    before_paths = set(temp_non_utf8_file.parent.iterdir())
 
     def boom(src, dst):
         raise OSError("simulated os.replace failure")
@@ -429,10 +428,7 @@ def test_write_failure_leaves_original_file_intact(temp_non_utf8_file, monkeypat
 
     assert result.is_error is True
     assert temp_non_utf8_file.read_bytes() == before
-    leftovers = list(
-        temp_non_utf8_file.parent.glob(f".{temp_non_utf8_file.name}.*.tmp")
-    )
-    assert leftovers == [], f"stray temp files left behind: {leftovers}"
+    assert set(temp_non_utf8_file.parent.iterdir()) == before_paths
 
 
 def test_create_non_utf8_file():

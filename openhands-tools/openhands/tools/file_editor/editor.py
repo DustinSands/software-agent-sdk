@@ -1,6 +1,9 @@
 import base64
+import ctypes
 import mimetypes
 import os
+import stat
+import sys
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -499,8 +502,8 @@ class FileEditor:
     def _atomic_write(self, path: Path, file_text: str, encoding: str) -> None:
         """Write file_text to path atomically, never leaving a truncated file.
 
-        The content is written to a temporary file in the same directory which is
-        then Path.replace'd into place, so a failed write can never destroy the
+        The content is written to a temporary file on the same filesystem and
+        then moved into place, so a failed write can never destroy the
         original file. If the file's detected encoding cannot represent the new
         content, fall back to UTF-8 so an edit may add characters (arrows, emoji,
         CJK, ...) the original single-byte encoding lacks, instead of failing and
@@ -524,37 +527,56 @@ class FileEditor:
         with self._temp_file(path, file_text, encoding, newline) as tmp_path:
             # Preserve the original file's permission bits when it already exists.
             if path.exists():
-                os.chmod(tmp_path, os.stat(path).st_mode & 0o7777)
-            Path.replace(tmp_path, path)
+                tmp_path.chmod(stat.S_IMODE(path.stat().st_mode))
+            tmp_path.replace(path)
 
     @contextmanager
     def _temp_file(
         self, path: Path, file_text: str, encoding: str, newline: str | None = None
     ) -> Iterator[Path]:
-        """Write file_text to a fresh temp file beside path and yield its Path.
+        """Stage a fully written file for atomic replacement beside path."""
+        with tempfile.TemporaryDirectory(
+            dir=path.parent, prefix=".file-editor-"
+        ) as name:
+            directory = Path(name)
+            if os.name == "posix":
+                # The umask or default ACL can remove owner access to the staging
+                # directory. Restore it while retaining its setgid bit.
+                mode = stat.S_IMODE(directory.stat().st_mode)
+                if mode & stat.S_IRWXU != stat.S_IRWXU:
+                    directory.chmod(mode | stat.S_IRWXU)
 
-        The temp file is removed on any failure (write, chmod or replace), so the
-        original file is never destroyed and no stray temp file is left behind. The
-        unlink runs after the file is closed because Windows cannot delete an open
-        file.
-        """
-        tmp = tempfile.NamedTemporaryFile(
-            mode="w",
-            dir=path.parent,
-            prefix=f".{path.name}.",
-            suffix=".tmp",
-            encoding=encoding,
-            newline=newline,
-            delete=False,
-        )
-        tmp_path = Path(tmp.name)
-        try:
-            with tmp:
+            # Exclusive open requests 0666. The staging directory passes its
+            # inherited POSIX default ACL and setgid group on to the file.
+            tmp_path = directory / "content"
+            with tmp_path.open("x", encoding=encoding, newline=newline) as tmp:
                 tmp.write(file_text)
-            yield tmp_path
-        except BaseException:
-            tmp_path.unlink(missing_ok=True)
-            raise
+
+            if sys.platform == "win32":
+                # Windows gives the staging directory a protected DACL. Use
+                # an empty sibling to obtain the destination's inherited DACL,
+                # which ReplaceFileW retains when installing the staged content.
+                sibling = directory.with_suffix(".tmp")
+                with sibling.open("x"):
+                    pass
+                try:
+                    replace = ctypes.WinDLL(
+                        "kernel32", use_last_error=True
+                    ).ReplaceFileW
+                    if not replace(
+                        str(sibling),
+                        str(tmp_path),
+                        str(directory / "backup"),
+                        0,
+                        None,
+                        None,
+                    ):
+                        raise ctypes.WinError(ctypes.get_last_error())
+                    yield sibling
+                finally:
+                    sibling.unlink(missing_ok=True)
+            else:
+                yield tmp_path
 
     @with_encoding
     def insert(

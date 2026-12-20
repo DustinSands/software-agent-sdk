@@ -544,10 +544,12 @@ def test_str_replace_through_symlink_edits_target(editor, tmp_path):
     target.write_text("hello\n")
     link = tmp_path / "link.txt"
     symlink_or_skip(target, link)
+    original_link_target = link.readlink()
 
     editor(command="str_replace", path=str(link), old_str="hello", new_str="bye")
 
     assert link.is_symlink()
+    assert link.readlink() == original_link_target
     assert target.read_text() == "bye\n"
 
 
