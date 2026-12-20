@@ -27,6 +27,7 @@ from openhands.sdk.llm import TextContent
 from openhands.sdk.logger import get_logger
 from openhands.sdk.mcp.client import MCPClient
 from openhands.sdk.mcp.definition import MCPToolAction, MCPToolObservation
+from openhands.sdk.mcp.schema import normalize_strict_schema
 from openhands.sdk.observability.laminar import observe
 from openhands.sdk.security import risk
 from openhands.sdk.skills.utils import expand_variable_references
@@ -513,6 +514,8 @@ class MCPToolDefinition(ToolDefinition[MCPToolAction, MCPToolObservation]):
             schema=schema,
             priority=("security_risk", "summary"),
         )
+        if strict:
+            normalize_strict_schema(schema)
         return schema
 
     def to_openai_tool(

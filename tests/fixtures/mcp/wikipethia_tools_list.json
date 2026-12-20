@@ -1,0 +1,206 @@
+{
+  "tools": [
+    {
+      "name": "find_similar",
+      "description": "Find documents in the local corpus (research forums, EIP/ERC and consensus specs, blogs) that are semantically similar to a given one — nearest neighbors by embedding, not keyword overlap, including across sources. Use it to explore outward from a good hit: parallel proposals, competing mechanisms, the standards discussion of a research idea, and later posts revisiting the same design space share ideas but often not vocabulary, so keyword search misses them. Takes the doc_id of any document (from search_posts, get_topic, or get_post_context) and returns scored results with doc_id, author, published date, source tier, and citable URL. Comparing published dates across the results is the fastest way to trace how a line of research evolved and which design superseded which. Very short posts carry no embedding and return no neighbors — fall back to search_posts with the post's key phrases.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "doc_id": {
+            "description": "doc_id of the reference post, e.g. \"ethresearch/post/1249\".",
+            "type": "string"
+          },
+          "limit": {
+            "description": "Maximum results. Default 10, max 50.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "doc_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "get_post_context",
+      "description": "Fetch one document from the local corpus. Forum posts (ethresear.ch, Ethereum Magicians) come with their immediate conversation — a few thread posts before and after; standalone documents (EIP/ERC specifications, consensus and execution-layer specs, Engine API specs, AllCoreDevs meeting notes, blog articles, Discord chat transcripts) come back on their own. A chat transcript is one day of one channel or thread; its other days are separate documents whose doc_ids differ only in the date. Short documents arrive whole; longer ones page, and long EIPs and consensus specs usually do: a response ending in a truncation notice names the exact offset to pass on the next call, and sections near the end (Security Considerations, appendix tables, later constant tables) are ONLY reachable by following it — do not conclude a document lacks a section from one page. Use this whenever a search_posts or find_similar snippet looks relevant: replies usually only make sense next to what they answer, and the snippet alone is not enough to quote or cite responsibly. Takes a doc_id as returned by search_posts, get_topic, or find_similar. Every post in the output carries author, published date, source tier, and a citable URL — cite that URL when you use the content. For the whole thread rather than a local window, use get_topic instead.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "after": {
+            "description": "Thread posts to include after it. Default 3, max 10.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "before": {
+            "description": "Thread posts to include before it. Default 2, max 10.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "doc_id": {
+            "description": "doc_id of the post to read in full, e.g. \"ethresearch/post/1249\".",
+            "type": "string"
+          },
+          "offset": {
+            "description": "Character offset into the requested document, for paging through\ntexts longer than one response (long EIP/spec documents routinely\nare). A truncated response says which offset to pass next.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "doc_id"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "get_topic",
+      "description": "Fetch an entire discussion thread from the local corpus's forum sources (ethresear.ch, Ethereum Magicians): the original post in full, plus a one-line index of every reply (doc_id, author, date, opening words). Use this when a search_posts hit is a reply and you need the original post it responds to, or when you need the arc of the whole discussion — on these forums the objections, corrections, and author follow-ups in the replies routinely change the conclusions of the opening post. Pass the doc_id of ANY post in the thread (from search_posts results), or a numeric topic_id from a forum URL together with its source id (topic numbers collide across forums). Long threads are paged 50 replies at a time; pass reply_offset to continue. To read the full text of an interesting reply from the index, call get_post_context with that reply's doc_id. Forum threads only: EIPs, specs, blog articles, and Discord chat transcripts are standalone documents — get_post_context returns those in full.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "doc_id": {
+            "description": "doc_id of ANY post in the thread, e.g. \"ethresearch/post/1249\"\n(as returned by search_posts). Provide this or topic_id.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reply_offset": {
+            "description": "Zero-based offset into the reply index for long threads; 50 replies\nper page. Default 0.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "source": {
+            "description": "Source id scoping a numeric topic_id (e.g. \"ethresearch\",\n\"ethmagicians\") — topic numbers collide across forums. Unneeded when\npassing doc_id.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "topic_id": {
+            "description": "Numeric Discourse topic id (the number in the forum URL, e.g.\nethresear.ch/t/slug/<id>). Provide this or doc_id.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      }
+    },
+    {
+      "name": "lookup_spec",
+      "description": "Look up an exact identifier in the canonical Ethereum specifications held in the local corpus: a constant's value (MAX_EFFECTIVE_BALANCE, MIN_SLASHING_PENALTY_QUOTIENT), a spec function's Python body (process_deposit, get_validator_churn_limit), or an ERC's Solidity declaration and magic values (isValidSignature, permit, previewRedeem, MAGICVALUE). Reach for it on \"what exactly does this return / what is the selector / what value must I compare against\" questions: those answers are short literals like 0x1626ba7e that free-text search cannot retrieve at all, and the declaration comes back with the doc comment stating the MUST. Use this INSTEAD of search_posts whenever the question names a specific spec identifier — free-text search stems identifiers apart and ranks forum discussion above the defining document; this tool reads the spec documents themselves and returns every definition with a citable URL. Matching is case-sensitive and substring-based on the identifier, which matters: forks often introduce suffixed variants rather than redefining a name (MAX_EFFECTIVE_BALANCE_ELECTRA), so a base-name query intentionally returns the variants too — compare the fork labels in the citations to pick the right one, and don't assume the newest fork redefines every constant. Definitions that are byte-identical across fork directories are returned ONCE, followed by a line naming the other forks that share them (\"identical in 13 other documents: amsterdam, bpo1, …\") — so a fork listed there is not missing, it simply agrees. Read two separate blocks for the same identifier as a real divergence between those forks, and the fork labels as the authoritative list of who has which version. Pass fork (a spec directory name — consensus-layer forks like \"electra\" or \"phase0\", execution-layer forks like \"cancun\", \"prague\", \"osaka\") to put that fork's copy first and cite it directly; other forks' definitions still follow, because the value a fork actually uses is often inherited from an earlier one or lives under a suffixed name. Returns nothing for concepts or prose — for those use search_posts.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "fork": {
+            "description": "Consensus fork to prefer, as a spec directory name: \"phase0\",\n\"altair\", \"electra\", \"fulu\", … Definitions from other forks and\ndocuments are still reported after the fork's own.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The identifier exactly as the specs write it — a constant like\n\"MAX_EFFECTIVE_BALANCE\" or a spec function like \"process_deposit\".\nCase-sensitive; longer names containing this one also match\n(MAX_EFFECTIVE_BALANCE also surfaces MAX_EFFECTIVE_BALANCE_ELECTRA).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "search_chat",
+      "description": "Search day-by-day transcripts of Eth R&D Discord channels — where core developers and researchers argue protocol work in real time, weeks or months before it reaches a forum post, an EIP, or AllCoreDevs notes. Use it for what is being discussed now: the current state of a debate, who holds which position, what client teams reported from a devnet, or anything too recent for search_posts to hold. search_posts never returns chat, so a question about the latest discussion needs this tool as well. Pass channel to stay within one channel (the server instructions list them). Each result is one day of one channel or thread, with a doc_id, date, tier \"chat\" and a citable URL; get_post_context(doc_id) returns the full day. Chat is unedited and real-time: it shows where a debate stands, not what was decided — before calling something settled, confirm it with search_posts in an EIP, a spec, or AllCoreDevs notes, and say so when chat is the only source. Forward-looking dates in chat are projections as of the day they were written.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "channel": {
+            "description": "Restrict to one Discord channel, by its name without the \"#\", e.g.\n\"pq-cl\". Omit to search every indexed channel.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "description": "Maximum documents returned. Default 10, max 50.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "query": {
+            "description": "What to look for: a topic, an EIP number, a devnet or client name, a\nparticipant's handle. Free text; exact tokens and natural-language\nquestions both work.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    },
+    {
+      "name": "search_posts",
+      "description": "Search a local, curated corpus of Ethereum protocol research and standards: tens of thousands of posts from the ethresear.ch and Ethereum Magicians (ethereum-magicians.org) forums, 2017 to present, plus the full EIP and ERC specifications, the consensus-layer specs, the executable execution-layer spec (EELS, Python, per fork), the Engine API specs, AllCoreDevs meeting notes (what core devs decided and when), and articles from vitalik.eth.limo and blog.ethereum.org. Use this BEFORE web search for anything touching Ethereum research or the EIP process: sharding and danksharding, EIP-4844/blobs, account abstraction (EIP-4337/7702), proposer-builder separation (PBS), MEV, rollups, data availability sampling, statelessness, casper/consensus, staking economics, EIP and hard-fork coordination, or the cryptography behind them. Ranking is hybrid lexical+semantic, so exact tokens (\"EIP-4844\", an author's username) and natural-language questions both work. Every result carries a doc_id (the input to get_topic, get_post_context, and find_similar), author, published date, source tier, and a citable URL. Ethereum research goes stale in specific ways — a 2019 design post can be flatly superseded by a 2024 one — so always weigh the published dates when results disagree. But for questions about the current or upcoming state of the protocol (e.g. which hardfork is next), recency and thread volume mislead: fork planning pipelines overlap, so the fork after next has the newest, loudest discussion — resolve such questions from the status fields of the \"Hardfork Meta\" EIPs, not from what was posted most recently. Likewise, treat forward-looking dates in results (\"expected mid-2025\") as projections from that post's published date, not current facts — check them against today's date before repeating them. A top hit is often a reply from the middle of a thread: call get_post_context or get_topic with its doc_id to recover the original post and the surrounding argument; EIPs, specs, and blog articles are standalone documents, and get_post_context returns them whole. When a query word occurs in no indexed document as a whole word, the response says so in a \"Not in the corpus:\" line under its header; when a quoted phrase or a joined identifier has no exact match although its words occur, it says \"No exact match:\". Act on those lines instead of rewording the same search: correct a guessed spelling or identifier once, or search a phrase's words separately, and if that does not find it, treat the corpus as not holding it. If nothing relevant returns, say so and fall back to web search rather than forcing a weak match.",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "limit": {
+            "description": "Maximum documents returned. Default 10, max 50.",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "query": {
+            "description": "Free-text query. Exact terms (EIP-4844, author usernames) and\nnatural-language questions both work.",
+            "type": "string"
+          },
+          "scope": {
+            "description": "Restrict results to documents whose id starts with this prefix: a\nsource id (\"eips\", \"ethresearch\") or a deeper path\n(\"consensusspecs/specs/electra\" for one fork's spec documents).\nOmit to search the whole corpus.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      }
+    }
+  ]
+}
