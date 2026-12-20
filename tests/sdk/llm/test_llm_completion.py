@@ -28,6 +28,8 @@ from openhands.sdk.llm import (
 )
 from openhands.sdk.tool.schema import Action
 from openhands.sdk.tool.tool import ToolDefinition
+from openhands.sdk.utils import performance
+from openhands.sdk.utils.performance import ModelStreamTiming, PerformanceTimings
 
 
 def create_mock_response(content: str = "Test response", response_id: str = "test-id"):
@@ -1059,7 +1061,9 @@ def _make_streaming_chunks(text: str = "Hello world!"):
 
 @patch("openhands.sdk.llm.llm.litellm_completion")
 @patch("openhands.sdk.llm.llm.litellm.stream_chunk_builder")
-def test_streaming_accepts_plain_iterator(mock_stream_builder, mock_completion):
+def test_streaming_accepts_plain_iterator(
+    mock_stream_builder, mock_completion, monkeypatch
+):
     """A sync iterator (no ``CustomStreamWrapper``) must still drive streaming.
 
     Regression test for issue #3972: ``_transport_call`` used to assert
@@ -1068,7 +1072,30 @@ def test_streaming_accepts_plain_iterator(mock_stream_builder, mock_completion):
     failed before any chunk could be processed.
     """
     chunks = _make_streaming_chunks()
-    mock_completion.return_value = iter(chunks)
+    header = ModelResponseStream(
+        id=chunks[0].id, choices=[StreamingChoices(delta=Delta(role="assistant"))]
+    )
+    first_output = ModelResponseStream(
+        id=chunks[0].id,
+        choices=[StreamingChoices(delta=Delta(reasoning_content="Thinking"))],
+    )
+    clock = 0
+    timing = PerformanceTimings()
+    monkeypatch.setattr(performance, "monotonic_ns", lambda: clock * 1_000_000_000)
+    monkeypatch.setattr("openhands.sdk.llm.llm.performance_timings", timing)
+
+    def stream():
+        nonlocal clock
+        clock = 1
+        yield header
+        clock = 3
+        assert timing.snapshot().model_stream == ModelStreamTiming(3, 0, 0)
+        yield first_output
+        clock = 5
+        assert timing.snapshot().model_stream == ModelStreamTiming(3, 2, 0)
+        yield from chunks
+
+    mock_completion.return_value = stream()
     mock_stream_builder.return_value = create_mock_response("Hello world!")
 
     llm = LLM(
@@ -1087,7 +1114,7 @@ def test_streaming_accepts_plain_iterator(mock_stream_builder, mock_completion):
         on_token=received.append,
     )
 
-    assert received == chunks
+    assert received == [header, first_output, *chunks]
     mock_stream_builder.assert_called_once()
     assert response.message.role == "assistant"
 

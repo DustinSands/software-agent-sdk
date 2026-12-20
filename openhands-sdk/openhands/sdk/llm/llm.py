@@ -86,7 +86,11 @@ from openhands.sdk.trajectory.capture import (
     record_stream,
 )
 from openhands.sdk.utils.deprecation import warn_deprecated
-from openhands.sdk.utils.performance import PerformancePhase, performance_timings
+from openhands.sdk.utils.performance import (
+    PerformancePhase,
+    performance_timings,
+    record_model_output,
+)
 from openhands.sdk.utils.pydantic_secrets import SecretField
 
 
@@ -294,6 +298,23 @@ def __getattr__(name: str) -> Any:
 
 def _new_attempt_id() -> str:
     return captured_attempt_id() or uuid4().hex
+
+
+def _record_chat_output(chunk: ModelResponseStream) -> None:
+    for choice in chunk.choices:
+        delta = choice.delta
+        if delta is not None and (
+            delta.content
+            or (
+                "reasoning_content" in delta.model_fields_set
+                and delta.reasoning_content
+            )
+            or ("thinking_blocks" in delta.model_fields_set and delta.thinking_blocks)
+            or delta.tool_calls
+            or delta.function_call
+        ):
+            record_model_output()
+            return
 
 
 class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
@@ -2167,6 +2188,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
 
         @self._make_retry_decorator()
         @capture_attempt(self.usage_id)
+        @performance_timings.model_stream_attempt(enable_streaming)
         def _one_attempt(
             **retry_kwargs: Any,
         ) -> tuple[ModelResponse, str, ProviderUsage | None]:
@@ -2312,6 +2334,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         @self._make_retry_decorator()
         @capture_attempt(self.usage_id)
         @self._async_hard_timeout_decorator()
+        @performance_timings.async_model_stream_attempt(enable_streaming)
         async def _one_attempt(
             **retry_kwargs: Any,
         ) -> tuple[ModelResponse, str, ProviderUsage | None]:
@@ -2478,6 +2501,9 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
 
         @self._make_retry_decorator()
         @capture_attempt(self.usage_id)
+        @performance_timings.model_stream_attempt(
+            user_enable_streaming and on_token is not None
+        )
         def _one_attempt(
             **retry_kwargs: Any,
         ) -> tuple[ResponsesAPIResponse, str, ProviderUsage | None]:
@@ -2543,6 +2569,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                         if output_item is not None:
                             collected_output_items.append(output_item)
                         if stream_callback is not None and delta_chunk is not None:
+                            record_model_output()
                             stream_callback(delta_chunk)
                 finally:
                     close_responses_stream(ret)
@@ -2687,6 +2714,9 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         @self._make_retry_decorator()
         @capture_attempt(self.usage_id)
         @self._async_hard_timeout_decorator()
+        @performance_timings.async_model_stream_attempt(
+            user_enable_streaming and on_token is not None
+        )
         async def _one_attempt(
             **retry_kwargs: Any,
         ) -> tuple[ResponsesAPIResponse, str, ProviderUsage | None]:
@@ -2759,6 +2789,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                             if output_item is not None:
                                 collected_output_items.append(output_item)
                             if stream_cb is not None and delta_chunk is not None:
+                                record_model_output()
                                 await _invoke_token_callback(stream_cb, delta_chunk)
                     finally:
                         await aclose_responses_stream(ret)
@@ -2782,6 +2813,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                         if output_item is not None:
                             collected_output_items.append(output_item)
                         if stream_cb is not None and delta_chunk is not None:
+                            record_model_output()
                             await _invoke_token_callback(stream_cb, delta_chunk)
 
                 completed_response = get_completed_response(ret, completed_response)
@@ -3059,6 +3091,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 stream = cast(Iterable[ModelResponseStream], ret)
                 for chunk in stream:
                     record_fragment(chunk)
+                    _record_chat_output(chunk)
                     on_token(chunk)
                     chunks.append(chunk)
                 ret = self._combine_chat_stream(chunks, messages)
@@ -3111,6 +3144,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                         stream = cast(AsyncIterable[ModelResponseStream], ret)
                         async for chunk in self._aiter_with_idle_timeout(stream):
                             record_fragment(chunk)
+                            _record_chat_output(chunk)
                             await _invoke_token_callback(on_token, chunk)
                             chunks.append(chunk)
                     else:
@@ -3122,6 +3156,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                         )
                         for chunk in synced_chunks:
                             record_fragment(chunk)
+                            _record_chat_output(chunk)
                             await _invoke_token_callback(on_token, chunk)
                             chunks.append(chunk)
                     ret = self._combine_chat_stream(chunks, messages)

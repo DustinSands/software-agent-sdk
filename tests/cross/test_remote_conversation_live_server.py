@@ -4597,9 +4597,13 @@ ninfer:gpu_memory_total_bytes{{device="0"}} 8000000000
                     "decode_tokens_per_second": 50,
                     "running_requests": 3,
                     "queued_requests": 2,
+                    "prefill_seconds": 4,
+                    "decode_seconds": 4,
                 }
                 first, second, offline = snapshot["workers"]
                 assert first["metrics"]["decode_tokens_per_second"] is None
+                assert first["metrics"]["decode_seconds"] == 0
+                assert second["metrics"]["prefill_seconds"] == 3
                 assert second["metrics"]["prefill_tokens_per_second"] == 300
                 assert first["gpu_memory"] == [
                     {"device": "0", "used_bytes": 6000000000, "total_bytes": 8000000000}

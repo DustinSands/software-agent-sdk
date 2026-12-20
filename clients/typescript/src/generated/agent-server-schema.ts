@@ -7643,9 +7643,17 @@ export type ImageContent = {
  */
 export type InferenceMetrics = {
   /**
+   * Decode Seconds
+   */
+  decode_seconds?: number | null;
+  /**
    * Decode Tokens Per Second
    */
   decode_tokens_per_second: number | null;
+  /**
+   * Prefill Seconds
+   */
+  prefill_seconds?: number | null;
   /**
    * Prefill Tokens Per Second
    */
@@ -11683,6 +11691,24 @@ export type ModelRouterUpdateRequest = {
 };
 
 /**
+ * ModelStreamBreakdown
+ */
+export type ModelStreamBreakdown = {
+  /**
+   * After Output Seconds
+   */
+  after_output_seconds: number;
+  /**
+   * Before Output Seconds
+   */
+  before_output_seconds: number;
+  /**
+   * Unclassified Seconds
+   */
+  unclassified_seconds: number;
+};
+
+/**
  * ModelsResponse
  *
  * Response containing the list of available LLM models.
@@ -12368,6 +12394,7 @@ export type PerformanceSnapshot = {
    */
   agent_server_rss_bytes: number | null;
   inference: InferenceMetrics;
+  model_stream?: ModelStreamBreakdown | null;
   /**
    * Timings
    */

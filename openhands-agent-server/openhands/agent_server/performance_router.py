@@ -1,6 +1,7 @@
 """Live OpenHands timings and configured NInfer-all inference metrics."""
 
 import asyncio
+from collections.abc import Iterable
 from dataclasses import dataclass
 from math import isfinite
 from typing import Annotated
@@ -30,6 +31,12 @@ class PerformanceTiming(BaseModel):
     active: int
 
 
+class ModelStreamBreakdown(BaseModel):
+    before_output_seconds: float
+    after_output_seconds: float
+    unclassified_seconds: float
+
+
 class GPUDeviceMemory(BaseModel):
     device: str
     used_bytes: int
@@ -41,6 +48,8 @@ class InferenceMetrics(BaseModel):
     decode_tokens_per_second: float | None
     running_requests: int | None
     queued_requests: int | None
+    prefill_seconds: float | None = None
+    decode_seconds: float | None = None
 
 
 class InferenceWorkerMetrics(BaseModel):
@@ -54,14 +63,15 @@ class PerformanceSnapshot(BaseModel):
     agent_server_rss_bytes: int | None
     inference: InferenceMetrics
     workers: list[InferenceWorkerMetrics]
+    model_stream: ModelStreamBreakdown | None = None
 
 
 @dataclass(slots=True)
 class _InferenceCounters:
     prefill_tokens: float = 0
-    prefill_seconds: float = 0
+    prefill_seconds: float | None = None
     decode_tokens: float = 0
-    decode_seconds: float = 0
+    decode_seconds: float | None = None
     running: int | None = None
     queued: int | None = None
 
@@ -71,20 +81,24 @@ class _InferenceCounters:
             decode_tokens_per_second=_rate(self.decode_tokens, self.decode_seconds),
             running_requests=self.running,
             queued_requests=self.queued,
+            prefill_seconds=self.prefill_seconds,
+            decode_seconds=self.decode_seconds,
         )
 
 
-def _rate(tokens: float, seconds: float) -> float | None:
-    if seconds <= 0:
+def _rate(tokens: float, seconds: float | None) -> float | None:
+    if seconds is None or seconds <= 0:
         return None
     rate = tokens / seconds
     return rate if isfinite(rate) else None
 
 
-def _phase_counters(tokens: Series, seconds: Series) -> tuple[float, float]:
+def _phase_counters(tokens: Series, seconds: Series) -> tuple[float, float | None]:
     labels = tokens.keys() & seconds.keys()
-    active = [key for key in labels if seconds[key] > 0]
-    return sum(tokens[key] for key in active), sum(seconds[key] for key in active)
+    return (
+        sum(tokens[key] for key in labels if seconds[key] > 0),
+        _sum_known(seconds[key] for key in labels),
+    )
 
 
 def _sum_requests(values: Series) -> int | None:
@@ -164,9 +178,9 @@ async def _read_worker(
     )
 
 
-def _sum_known_requests(values: list[int | None]) -> int | None:
+def _sum_known[T: (int, float)](values: Iterable[T | None]) -> T | None:
     known = [value for value in values if value is not None]
-    return sum(known) if known else None
+    return sum(known[1:], start=known[0]) if known else None
 
 
 @performance_router.get("/performance")
@@ -182,16 +196,17 @@ async def get_performance_snapshot(
     counters = [sample for _, sample in results if sample is not None]
     aggregate = _InferenceCounters(
         prefill_tokens=sum(sample.prefill_tokens for sample in counters),
-        prefill_seconds=sum(sample.prefill_seconds for sample in counters),
+        prefill_seconds=_sum_known(sample.prefill_seconds for sample in counters),
         decode_tokens=sum(sample.decode_tokens for sample in counters),
-        decode_seconds=sum(sample.decode_seconds for sample in counters),
-        running=_sum_known_requests([sample.running for sample in counters]),
-        queued=_sum_known_requests([sample.queued for sample in counters]),
+        decode_seconds=_sum_known(sample.decode_seconds for sample in counters),
+        running=_sum_known(sample.running for sample in counters),
+        queued=_sum_known(sample.queued for sample in counters),
     )
     try:
         rss = psutil.Process().memory_info().rss
     except psutil.Error:
         rss = None
+    sample = performance_timings.snapshot()
     return PerformanceSnapshot(
         timings=[
             PerformanceTiming(
@@ -200,9 +215,14 @@ async def get_performance_snapshot(
                 completed=timing.completed,
                 active=timing.active,
             )
-            for phase, timing in performance_timings.snapshot().items()
+            for phase, timing in sample.phases.items()
         ],
         agent_server_rss_bytes=rss,
         inference=aggregate.metrics(),
         workers=[worker for worker, _ in results],
+        model_stream=ModelStreamBreakdown(
+            before_output_seconds=sample.model_stream.before_output_seconds,
+            after_output_seconds=sample.model_stream.after_output_seconds,
+            unclassified_seconds=sample.model_stream.unclassified_seconds,
+        ),
     )
