@@ -31,6 +31,7 @@ from openhands.sdk.llm.mixins.fn_call_converter import (
     TERMINAL_COMMAND_PREFIX_ALIASES,
     TOOL_NAME_ALIASES,
 )
+from openhands.sdk.utils.performance import PerformancePhase, performance_timings
 
 
 # Regex matching raw ASCII control characters (U+0000–U+001F) that are
@@ -642,8 +643,15 @@ def prepare_llm_messages(
             case Condensation():
                 return condensation_result
 
+    return _prompt_from_events(llm_convertible_events, additional_messages)
+
+
+@performance_timings.measure(PerformancePhase.PROMPT)
+def _prompt_from_events(
+    events: list[LLMConvertibleEvent], additional_messages: list[Message] | None
+) -> list[Message]:
     # Convert events to messages
-    messages = LLMConvertibleEvent.events_to_messages(llm_convertible_events)
+    messages = LLMConvertibleEvent.events_to_messages(events)
 
     # Add any additional messages (e.g., user question for ask_agent)
     if additional_messages:
@@ -680,10 +688,4 @@ async def aprepare_llm_messages(
             case Condensation():
                 return condensation_result
 
-    messages = LLMConvertibleEvent.events_to_messages(llm_convertible_events)
-
-    if additional_messages:
-        messages.extend(additional_messages)
-
-    _ensure_trailing_user_message(messages)
-    return messages
+    return _prompt_from_events(llm_convertible_events, additional_messages)

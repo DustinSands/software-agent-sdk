@@ -369,6 +369,7 @@ export type {
   AgentServerSettingsPatchResponse,
   AgentServerSettingsResponse,
   AgentServerSettingsSchema,
+  AgentServerPerformanceSnapshot,
 } from './models/agent-server-api';
 export type {
   MCPAuthCredential,

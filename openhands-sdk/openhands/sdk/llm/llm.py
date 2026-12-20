@@ -86,6 +86,7 @@ from openhands.sdk.trajectory.capture import (
     record_stream,
 )
 from openhands.sdk.utils.deprecation import warn_deprecated
+from openhands.sdk.utils.performance import PerformancePhase, performance_timings
 from openhands.sdk.utils.pydantic_secrets import SecretField
 
 
@@ -1623,6 +1624,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                     "Its serializer must support strict_tool_calling."
                 )
 
+    @performance_timings.measure(PerformancePhase.PROMPT)
     def _prepare_completion_params(
         self,
         messages: list[Message],
@@ -1792,6 +1794,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             telemetry_ctx,
         )
 
+    @performance_timings.measure(PerformancePhase.PROMPT)
     def _prepare_responses_params(
         self,
         messages: list[Message],
@@ -2193,7 +2196,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             return resp, attempt_id, provider_usage
 
         try:
-            result, attempt_id, provider_usage = _one_attempt()
+            with performance_timings.measure(PerformancePhase.MODEL):
+                result, attempt_id, provider_usage = _one_attempt()
             return self._build_completion_result(
                 result, session, attempt_id=attempt_id, provider_usage=provider_usage
             )
@@ -2289,20 +2293,21 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         elif enable_streaming:
             kwargs["stream"] = True
 
-        (
-            formatted_messages,
-            cc_tools,
-            use_mock_tools,
-            call_kwargs,
-            telemetry_ctx,
-        ) = await self._aprepare_completion_params(
-            messages,
-            tools,
-            add_security_risk_prediction,
-            kwargs,
-            call_context=call_context,
-            add_summary=add_summary,
-        )
+        with performance_timings.measure(PerformancePhase.PROMPT):
+            (
+                formatted_messages,
+                cc_tools,
+                use_mock_tools,
+                call_kwargs,
+                telemetry_ctx,
+            ) = await self._aprepare_completion_params(
+                messages,
+                tools,
+                add_security_risk_prediction,
+                kwargs,
+                call_context=call_context,
+                add_summary=add_summary,
+            )
 
         @self._make_retry_decorator()
         @capture_attempt(self.usage_id)
@@ -2336,7 +2341,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             return resp, attempt_id, provider_usage
 
         try:
-            result, attempt_id, provider_usage = await _one_attempt()
+            with performance_timings.measure(PerformancePhase.MODEL):
+                result, attempt_id, provider_usage = await _one_attempt()
             return self._build_completion_result(
                 result, session, attempt_id=attempt_id, provider_usage=provider_usage
             )
@@ -2556,7 +2562,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             raise AssertionError(f"Expected ResponsesAPIResponse, got {type(ret)}")
 
         try:
-            result, attempt_id, provider_usage = _one_attempt()
+            with performance_timings.measure(PerformancePhase.MODEL):
+                result, attempt_id, provider_usage = _one_attempt()
             return self._build_responses_result(
                 result, session, attempt_id=attempt_id, provider_usage=provider_usage
             )
@@ -2659,22 +2666,23 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
         elif user_enable_streaming:
             kwargs["stream"] = True
 
-        (
-            instructions,
-            input_items,
-            resp_tools,
-            call_kwargs,
-            telemetry_ctx,
-        ) = await self._aprepare_responses_params(
-            messages,
-            tools,
-            include,
-            store,
-            add_security_risk_prediction,
-            kwargs,
-            call_context=call_context,
-            add_summary=add_summary,
-        )
+        with performance_timings.measure(PerformancePhase.PROMPT):
+            (
+                instructions,
+                input_items,
+                resp_tools,
+                call_kwargs,
+                telemetry_ctx,
+            ) = await self._aprepare_responses_params(
+                messages,
+                tools,
+                include,
+                store,
+                add_security_risk_prediction,
+                kwargs,
+                call_context=call_context,
+                add_summary=add_summary,
+            )
 
         @self._make_retry_decorator()
         @capture_attempt(self.usage_id)
@@ -2791,7 +2799,8 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             raise AssertionError(f"Expected ResponsesAPIResponse, got {type(ret)}")
 
         try:
-            result, attempt_id, provider_usage = await _one_attempt()
+            with performance_timings.measure(PerformancePhase.MODEL):
+                result, attempt_id, provider_usage = await _one_attempt()
             return self._build_responses_result(
                 result, session, attempt_id=attempt_id, provider_usage=provider_usage
             )

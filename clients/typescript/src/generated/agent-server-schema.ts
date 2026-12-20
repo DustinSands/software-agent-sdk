@@ -6698,6 +6698,24 @@ export type ForkConversationRequest = {
 };
 
 /**
+ * GPUDeviceMemory
+ */
+export type GpuDeviceMemory = {
+  /**
+   * Device
+   */
+  device: string;
+  /**
+   * Total Bytes
+   */
+  total_bytes: number | null;
+  /**
+   * Used Bytes
+   */
+  used_bytes: number;
+};
+
+/**
  * GitChange
  */
 export type GitChange = {
@@ -7621,6 +7639,43 @@ export type ImageContent = {
 };
 
 /**
+ * InferenceMetrics
+ */
+export type InferenceMetrics = {
+  /**
+   * Decode Tokens Per Second
+   */
+  decode_tokens_per_second: number | null;
+  /**
+   * Prefill Tokens Per Second
+   */
+  prefill_tokens_per_second: number | null;
+  /**
+   * Queued Requests
+   */
+  queued_requests: number | null;
+  /**
+   * Running Requests
+   */
+  running_requests: number | null;
+};
+
+/**
+ * InferenceWorkerMetrics
+ */
+export type InferenceWorkerMetrics = {
+  /**
+   * Gpu Memory
+   */
+  gpu_memory: Array<GpuDeviceMemory>;
+  metrics: InferenceMetrics | null;
+  /**
+   * Name
+   */
+  name: string;
+};
+
+/**
  * InitRequest
  *
  * Runtime configuration delivered at /api/init time.
@@ -8436,7 +8491,7 @@ export type LlmInput = {
   /**
    * Capability Overrides
    *
-   * Explicit model capability overrides. Supported keys include supports_reasoning_effort, thinking_mode (adaptive, manual, none, or unknown), supports_sampling_params, supports_prompt_cache, supports_stop_words, supports_responses_api, supports_vision, send_reasoning_content (False also disables OpenRouter details), and supports_prompt_cache_retention. Overrides take precedence over LiteLLM metadata and SDK fallbacks.
+   * Explicit model capability overrides. Set supports_reasoning_effort to true for a custom endpoint that accepts that parameter. Set send_reasoning_content to true to replay assistant reasoning in Chat Completions history or to false to disable OpenRouter reasoning details. Incoming reasoning is captured independently. Other keys include thinking_mode (adaptive, manual, none, or unknown), supports_sampling_params, supports_prompt_cache, supports_stop_words, supports_responses_api, supports_vision, and supports_prompt_cache_retention. Overrides take precedence over LiteLLM metadata and SDK fallbacks.
    */
   capability_overrides?: {
     [key: string]: boolean | string;
@@ -8640,6 +8695,12 @@ export type LlmInput = {
    */
   stream_idle_timeout?: number | null;
   /**
+   * Strict Tool Calling
+   *
+   * Request strict function argument schemas on OpenAI-compatible APIs. Requires native tool calling and an endpoint that supports strict enforcement of the tools' schemas.
+   */
+  strict_tool_calling?: boolean;
+  /**
    * Subscription Vendor
    *
    * Subscription provider for subscription-backed LLM access.
@@ -8776,7 +8837,7 @@ export type LlmOutput = {
   /**
    * Capability Overrides
    *
-   * Explicit model capability overrides. Supported keys include supports_reasoning_effort, thinking_mode (adaptive, manual, none, or unknown), supports_sampling_params, supports_prompt_cache, supports_stop_words, supports_responses_api, supports_vision, send_reasoning_content (False also disables OpenRouter details), and supports_prompt_cache_retention. Overrides take precedence over LiteLLM metadata and SDK fallbacks.
+   * Explicit model capability overrides. Set supports_reasoning_effort to true for a custom endpoint that accepts that parameter. Set send_reasoning_content to true to replay assistant reasoning in Chat Completions history or to false to disable OpenRouter reasoning details. Incoming reasoning is captured independently. Other keys include thinking_mode (adaptive, manual, none, or unknown), supports_sampling_params, supports_prompt_cache, supports_stop_words, supports_responses_api, supports_vision, and supports_prompt_cache_retention. Overrides take precedence over LiteLLM metadata and SDK fallbacks.
    */
   capability_overrides?: {
     [key: string]: boolean | string;
@@ -8981,6 +9042,12 @@ export type LlmOutput = {
    * Maximum seconds between chunks in an asynchronous streaming response. Default is 300s (5 minutes); set to None to disable.
    */
   stream_idle_timeout?: number | null;
+  /**
+   * Strict Tool Calling
+   *
+   * Request strict function argument schemas on OpenAI-compatible APIs. Requires native tool calling and an endpoint that supports strict enforcement of the tools' schemas.
+   */
+  strict_tool_calling?: boolean;
   /**
    * Subscription Vendor
    *
@@ -12285,6 +12352,49 @@ export type PauseEvent = {
    * Event timestamp
    */
   timestamp?: string;
+};
+
+/**
+ * PerformancePhase
+ */
+export type PerformancePhase = 'prompt' | 'model' | 'tool';
+
+/**
+ * PerformanceSnapshot
+ */
+export type PerformanceSnapshot = {
+  /**
+   * Agent Server Rss Bytes
+   */
+  agent_server_rss_bytes: number | null;
+  inference: InferenceMetrics;
+  /**
+   * Timings
+   */
+  timings: Array<PerformanceTiming>;
+  /**
+   * Workers
+   */
+  workers: Array<InferenceWorkerMetrics>;
+};
+
+/**
+ * PerformanceTiming
+ */
+export type PerformanceTiming = {
+  /**
+   * Active
+   */
+  active: number;
+  /**
+   * Completed
+   */
+  completed: number;
+  phase: PerformancePhase;
+  /**
+   * Seconds
+   */
+  seconds: number;
 };
 
 /**
@@ -21663,7 +21773,7 @@ export type LlmInputWritable = {
   /**
    * Capability Overrides
    *
-   * Explicit model capability overrides. Supported keys include supports_reasoning_effort, thinking_mode (adaptive, manual, none, or unknown), supports_sampling_params, supports_prompt_cache, supports_stop_words, supports_responses_api, supports_vision, send_reasoning_content (False also disables OpenRouter details), and supports_prompt_cache_retention. Overrides take precedence over LiteLLM metadata and SDK fallbacks.
+   * Explicit model capability overrides. Set supports_reasoning_effort to true for a custom endpoint that accepts that parameter. Set send_reasoning_content to true to replay assistant reasoning in Chat Completions history or to false to disable OpenRouter reasoning details. Incoming reasoning is captured independently. Other keys include thinking_mode (adaptive, manual, none, or unknown), supports_sampling_params, supports_prompt_cache, supports_stop_words, supports_responses_api, supports_vision, and supports_prompt_cache_retention. Overrides take precedence over LiteLLM metadata and SDK fallbacks.
    */
   capability_overrides?: {
     [key: string]: boolean | string;
@@ -21867,6 +21977,12 @@ export type LlmInputWritable = {
    */
   stream_idle_timeout?: number | null;
   /**
+   * Strict Tool Calling
+   *
+   * Request strict function argument schemas on OpenAI-compatible APIs. Requires native tool calling and an endpoint that supports strict enforcement of the tools' schemas.
+   */
+  strict_tool_calling?: boolean;
+  /**
    * Subscription Vendor
    *
    * Subscription provider for subscription-backed LLM access.
@@ -22003,7 +22119,7 @@ export type LlmOutputWritable = {
   /**
    * Capability Overrides
    *
-   * Explicit model capability overrides. Supported keys include supports_reasoning_effort, thinking_mode (adaptive, manual, none, or unknown), supports_sampling_params, supports_prompt_cache, supports_stop_words, supports_responses_api, supports_vision, send_reasoning_content (False also disables OpenRouter details), and supports_prompt_cache_retention. Overrides take precedence over LiteLLM metadata and SDK fallbacks.
+   * Explicit model capability overrides. Set supports_reasoning_effort to true for a custom endpoint that accepts that parameter. Set send_reasoning_content to true to replay assistant reasoning in Chat Completions history or to false to disable OpenRouter reasoning details. Incoming reasoning is captured independently. Other keys include thinking_mode (adaptive, manual, none, or unknown), supports_sampling_params, supports_prompt_cache, supports_stop_words, supports_responses_api, supports_vision, and supports_prompt_cache_retention. Overrides take precedence over LiteLLM metadata and SDK fallbacks.
    */
   capability_overrides?: {
     [key: string]: boolean | string;
@@ -22202,6 +22318,12 @@ export type LlmOutputWritable = {
    * Maximum seconds between chunks in an asynchronous streaming response. Default is 300s (5 minutes); set to None to disable.
    */
   stream_idle_timeout?: number | null;
+  /**
+   * Strict Tool Calling
+   *
+   * Request strict function argument schemas on OpenAI-compatible APIs. Requires native tool calling and an endpoint that supports strict enforcement of the tools' schemas.
+   */
+  strict_tool_calling?: boolean;
   /**
    * Subscription Vendor
    *
@@ -28569,6 +28691,12 @@ export type DownloadFileQueryApiConversationsRuntimeConversationIdFileDownloadGe
      * Absolute file path
      */
     path: string;
+    /**
+     * Scope
+     *
+     * Use 'runtime' to read outside the conversation workspace
+     */
+    scope?: 'workspace' | 'runtime';
   };
   url: '/api/conversations/{runtime_conversation_id}/file/download';
 };
@@ -29040,6 +29168,12 @@ export type DownloadFileQueryApiFileDownloadGetData = {
      * Absolute file path
      */
     path: string;
+    /**
+     * Scope
+     *
+     * Use 'runtime' to read outside the conversation workspace
+     */
+    scope?: 'workspace' | 'runtime';
   };
   url: '/api/file/download';
 };
@@ -30366,6 +30500,23 @@ export type ActivateMetaProfileApiMetaProfilesNameActivatePostResponses = {
 
 export type ActivateMetaProfileApiMetaProfilesNameActivatePostResponse =
   ActivateMetaProfileApiMetaProfilesNameActivatePostResponses[keyof ActivateMetaProfileApiMetaProfilesNameActivatePostResponses];
+
+export type GetPerformanceSnapshotApiPerformanceGetData = {
+  body?: never;
+  path?: never;
+  query?: never;
+  url: '/api/performance';
+};
+
+export type GetPerformanceSnapshotApiPerformanceGetResponses = {
+  /**
+   * Successful Response
+   */
+  200: PerformanceSnapshot;
+};
+
+export type GetPerformanceSnapshotApiPerformanceGetResponse =
+  GetPerformanceSnapshotApiPerformanceGetResponses[keyof GetPerformanceSnapshotApiPerformanceGetResponses];
 
 export type GetPluginsApiPluginsPostData = {
   body: PluginsRequest;

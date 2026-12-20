@@ -8,11 +8,13 @@ a session key, even when authentication is on. Three server-wide settings
 change what these surfaces show: `static_files_path` turns `/` into a redirect
 to an unauthenticated `/static` mount, `preload_tools` runs a tool preload
 before `/ready` flips, and `DEBUG` adds a stack trace to 5xx bodies.
+The authenticated performance endpoint reports Agent Server timings,
+process memory, and configured NInfer-all worker metrics.
 
-Source: `openhands-agent-server/openhands/agent_server/server_details_router.py`, `openhands-agent-server/openhands/agent_server/api.py`, `openhands-agent-server/openhands/agent_server/openapi.py`, `openhands-agent-server/openhands/agent_server/tool_preload_service.py`, `openhands-agent-server/openhands/agent_server/config.py`
+Source: `openhands-agent-server/openhands/agent_server/performance_router.py`, `openhands-agent-server/openhands/agent_server/server_details_router.py`, `openhands-agent-server/openhands/agent_server/api.py`, `openhands-agent-server/openhands/agent_server/openapi.py`, `openhands-agent-server/openhands/agent_server/tool_preload_service.py`, `openhands-agent-server/openhands/agent_server/config.py`
 
 Routes: `GET /alive`, `GET /health`, `GET /ready`, `GET /server_info`, `GET /`,
-`GET /openapi.json`
+`GET /openapi.json`, `GET /api/performance`
 
 ## Sub-features
 
@@ -25,6 +27,7 @@ Routes: `GET /alive`, `GET /health`, `GET /ready`, `GET /server_info`, `GET /`,
 - `F01.idle-time`: `idle_time` grows while nothing happens and resets when a file operation runs.
 - `F01.idle-time-active-run`: while a conversation run is in flight but emits nothing (a model call that hangs), `idle_time` stays below the 30 s activity interval plus a margin instead of growing with the wait; once the run stops it grows again.
 - `F01.openapi`: `GET /openapi.json` serves the OpenAPI document with the conversation routes and without the WebSockets.
+- `F01.performance`: authenticated clients can read process-wide phase timings and configured inference workers through `GET /api/performance`.
 - `F01.static-files`: with `static_files_path` set to an existing directory, `GET /` answers 302 to `/static/index.html` (or `/static/` without an `index.html`), `/static/*` serves the directory without a session key and refuses to escape it, `/api/*` still needs the key and `/server_info` is unchanged; a missing directory keeps `/` as server info.
 - `F01.debug-tracebacks`: with `DEBUG=true` a 5xx body carries a `traceback` next to `detail` and `exception`; without it, or on a 4xx, it does not.
 - `F01.preload-tools`: with `preload_tools` on, startup runs the tool preload before `/ready` answers 200; when the server finds no Chromium the preload fails, is logged and skipped and the server still serves, and with a Chromium it can find the preload succeeds.
@@ -35,6 +38,7 @@ Routes: `GET /alive`, `GET /health`, `GET /ready`, `GET /server_info`, `GET /`,
   launcher and `doctor` use them), `GET /server_info` and `GET /`.
 - REST: `GET /openapi.json`; `/docs` and `/redoc` render it for humans (not
   mapped).
+- REST: `GET /api/performance`; the TypeScript `ServerClient.getPerformanceSnapshot()` feeds the Canvas Performance tab.
 - Static mount: `GET /static/{path}`, present only when `static_files_path`
   (env `OH_STATIC_FILES_PATH`) names an existing directory; it is a Starlette
   mount, so `map routes` does not list it. `scripts/agent_server_ui/run.sh`
@@ -99,6 +103,16 @@ Preconditions:
   ```
   Every check passes; the saved body also has `version`, `tools_version` and
   `workspace_version`.
+- **Performance snapshot (`F01.performance`).** Read process timings and
+  memory with a session key.
+  ```sh
+  control-agent-server api GET /api/performance --auth none --expect 401
+  control-agent-server api GET /api/performance --expect 200 \
+    --check timings.0.seconds ge 0 --check agent_server_rss_bytes gt 0 \
+    --check workers exists --save F01.performance/snapshot
+  ```
+  The server reports phase durations and memory even when no inference
+  worker responds.
 - **Root alias (`F01.root-info`).** `/` serves the same document.
   ```sh
   control-agent-server api GET /server_info --auth none --expect 200 --quiet --raw-out "$F01/server_info.json"

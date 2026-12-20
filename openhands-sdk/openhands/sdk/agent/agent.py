@@ -90,6 +90,7 @@ from openhands.sdk.tool import (
     Action,
     Observation,
 )
+from openhands.sdk.utils.performance import PerformancePhase, performance_timings
 
 
 if TYPE_CHECKING:
@@ -738,18 +739,19 @@ class Agent(CriticMixin, ResponseDispatchMixin, AgentBase):
         # Agent pulls secrets from conversation's secret_registry to include
         # them in the dynamic context. This ensures secret names and descriptions
         # appear in the system prompt.
-        dynamic_context = self.get_dynamic_context(state)
-        event = SystemPromptEvent(
-            source="agent",
-            system_prompt=TextContent(text=self.static_system_message),
-            # Tools are stored as ToolDefinition objects and converted to
-            # OpenAI format with security_risk parameter during LLM completion.
-            # Agent calls always expose security risk prediction in tool schemas.
-            tools=list(self.tools_map.values()),
-            dynamic_context=TextContent(text=dynamic_context)
-            if dynamic_context
-            else None,
-        )
+        with performance_timings.measure(PerformancePhase.PROMPT):
+            dynamic_context = self.get_dynamic_context(state)
+            event = SystemPromptEvent(
+                source="agent",
+                system_prompt=TextContent(text=self.static_system_message),
+                # Tools are stored as ToolDefinition objects and converted to
+                # OpenAI format with security_risk parameter during LLM completion.
+                # Agent calls always expose security risk prediction in tool schemas.
+                tools=list(self.tools_map.values()),
+                dynamic_context=TextContent(text=dynamic_context)
+                if dynamic_context
+                else None,
+            )
         if restored_prompt_id is None:
             on_event(event)
             return
@@ -1766,18 +1768,19 @@ class Agent(CriticMixin, ResponseDispatchMixin, AgentBase):
 
         # Execute actions!
         try:
-            if should_enable_observability():
-                tool_name = extract_action_name(action_event)
-                observation: Observation = observe(
-                    name=tool_name,
-                    span_type="TOOL",
-                    # Only the action is input; the conversation would serialize
-                    # as a bare object repr carrying a memory address.
-                    ignore_inputs=["conversation"],
-                    metadata={"tool_call_id": action_event.tool_call.id},
-                )(tool)(action_event.action, conversation)
-            else:
-                observation = tool(action_event.action, conversation)
+            with performance_timings.measure(PerformancePhase.TOOL):
+                if should_enable_observability():
+                    tool_name = extract_action_name(action_event)
+                    observation: Observation = observe(
+                        name=tool_name,
+                        span_type="TOOL",
+                        # Only the action is input; the conversation would serialize
+                        # as a bare object repr carrying a memory address.
+                        ignore_inputs=["conversation"],
+                        metadata={"tool_call_id": action_event.tool_call.id},
+                    )(tool)(action_event.action, conversation)
+                else:
+                    observation = tool(action_event.action, conversation)
             assert isinstance(observation, Observation), (
                 f"Tool '{tool.name}' executor must return an Observation"
             )

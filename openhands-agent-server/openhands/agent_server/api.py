@@ -84,6 +84,7 @@ from openhands.agent_server.openai.router import (
     check_openai_api_key,
     openai_router,
 )
+from openhands.agent_server.performance_router import performance_router
 from openhands.agent_server.persistence import (
     SettingsFileUnreadableError,
     reencrypt_stale_stores,
@@ -740,6 +741,7 @@ def _add_api_routes(app: FastAPI) -> None:
     api_router.include_router(canvas_extensions_router)
     api_router.include_router(hooks_router)
     api_router.include_router(llm_router)
+    api_router.include_router(performance_router)
     api_router.include_router(acp_router)
     api_router.include_router(provider_connections_router)
     api_router.include_router(mcp_router)

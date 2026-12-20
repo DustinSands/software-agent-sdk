@@ -2,9 +2,10 @@ import json
 import logging
 import os
 from pathlib import Path
-from typing import Any, ClassVar, Final, Literal, Self
+from typing import Annotated, Any, ClassVar, Final, Literal, Self
 
 from pydantic import (
+    AnyHttpUrl,
     BaseModel,
     ConfigDict,
     Field,
@@ -28,6 +29,7 @@ from openhands.agent_server.session_key_hash import validate_session_api_key_has
 from openhands.agent_server.telemetry_types import DeploymentKind
 from openhands.sdk.marketplace.registration import MarketplaceRegistration
 from openhands.sdk.utils.cipher import Cipher
+from openhands.sdk.utils.pydantic_secrets import SecretField
 
 
 # Environment variable constants
@@ -239,11 +241,48 @@ class TelemetrySpec(BaseModel):
     )
 
 
+class NInferMetricsSource(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    name: str = Field(min_length=1, max_length=100)
+    url: str
+    api_key: Annotated[SecretStr | None, SecretField()] = None
+
+    @field_validator("url")
+    @classmethod
+    def _validate_url(cls, value: str) -> str:
+        url = AnyHttpUrl(value)
+        if url.username or url.password or url.fragment:
+            raise ValueError("Metrics URLs cannot include credentials or a fragment")
+        return str(url)
+
+
 class Config(BaseModel):
     """
     Immutable configuration for a server running in local mode.
     (Typically inside a sandbox).
     """
+
+    ninfer_metrics_sources: list[NInferMetricsSource] = Field(
+        default_factory=lambda: [
+            NInferMetricsSource(name="NInfer-all", url="http://127.0.0.1:8080/metrics")
+        ],
+        description=(
+            "NInfer-all metrics endpoints for the performance dashboard. "
+            "Configure with OH_NINFER_METRICS_SOURCES as a JSON list."
+        ),
+    )
+
+    @field_validator("ninfer_metrics_sources")
+    @classmethod
+    def _validate_metrics_sources(
+        cls, sources: list[NInferMetricsSource]
+    ) -> list[NInferMetricsSource]:
+        if len({source.name for source in sources}) != len(sources):
+            raise ValueError("NInfer metrics source names must be unique")
+        if len({source.url for source in sources}) != len(sources):
+            raise ValueError("NInfer metrics source URLs must be unique")
+        return sources
 
     session_api_keys: list[str] = Field(
         default_factory=_default_session_api_keys,

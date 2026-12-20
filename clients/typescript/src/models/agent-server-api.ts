@@ -12,6 +12,7 @@ import type {
   GetConversationSettingsSchemaApiSettingsConversationSchemaGetResponse,
   GetInitStatusApiInitGetResponse,
   GetMcpOauthStatusApiMcpOauthStatusJobIdGetResponse,
+  GetPerformanceSnapshotApiPerformanceGetResponse,
   GetSettingsApiSettingsGetResponse,
   GitCommitChangesQueryApiGitCommitsShaChangesGetData,
   GitCommitChangesQueryApiGitCommitsShaChangesGetResponse,
@@ -118,3 +119,5 @@ export interface AgentServerAppBackendSession {
 }
 
 export type AgentServerAppBackendSessionResponse = AgentServerAppBackendSession;
+
+export type AgentServerPerformanceSnapshot = GetPerformanceSnapshotApiPerformanceGetResponse;

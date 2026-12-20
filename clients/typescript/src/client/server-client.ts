@@ -2,6 +2,7 @@ import { HttpClient } from './http-client';
 import type { ApiKeyProvider, AuthScheme } from './credentials';
 import { AliveStatus, HealthStatus, ReadyStatus } from '../models/api';
 import { ServerInfo } from '../types/base';
+import type { AgentServerPerformanceSnapshot } from '../models/agent-server-api';
 
 export interface ServerClientOptions {
   host: string;
@@ -53,6 +54,16 @@ export class ServerClient {
   async getServerInfo(): Promise<ServerInfo> {
     const response = await this.client.get<ServerInfo>('/server_info');
     return response.data;
+  }
+
+  async getPerformanceSnapshot(
+    signal?: AbortSignal
+  ): Promise<AgentServerPerformanceSnapshot | null> {
+    const response = await this.client.get<AgentServerPerformanceSnapshot>('/api/performance', {
+      signal,
+      acceptableStatusCodes: new Set([200, 404]),
+    });
+    return response.status === 404 ? null : response.data;
   }
 
   close(): void {

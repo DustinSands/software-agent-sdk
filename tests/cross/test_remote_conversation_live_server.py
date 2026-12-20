@@ -4531,3 +4531,81 @@ def test_runtime_added_mcp_tools_keep_their_names_after_server_restart(
     assert [
         (event["tool_name"], event["observation"]["is_error"]) for event in observations
     ] == [("docs_fetch", False), ("docs_fetch", False)]
+
+
+def test_performance_snapshot_aggregates_concurrent_workers(tmp_path, monkeypatch):
+    concurrent = threading.Barrier(2, timeout=1.5)
+
+    class MetricsHandler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/offline":
+                self.send_error(503)
+                return
+            assert self.headers["Authorization"] == "Bearer test-metrics-key"
+            concurrent.wait()
+            big = self.path == "/worker-b"
+            metrics = f"""
+# TYPE llamacpp:prompt_tokens_total counter
+llamacpp:prompt_tokens_total {900 if big else 100}
+# TYPE llamacpp:prompt_seconds_total counter
+llamacpp:prompt_seconds_total {3 if big else 1}
+# TYPE llamacpp:tokens_predicted_total counter
+llamacpp:tokens_predicted_total {200 if big else 0}
+# TYPE llamacpp:tokens_predicted_seconds_total counter
+llamacpp:tokens_predicted_seconds_total {4 if big else 0}
+llamacpp:requests_processing {2 if big else 1}
+llamacpp:requests_deferred {0 if big else 2}
+ninfer:gpu_memory_used_bytes{{device="0"}} 6000000000
+ninfer:gpu_memory_total_bytes{{device="0"}} 8000000000
+"""
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(metrics.encode())
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), MetricsHandler) as ninfer:
+        probe = threading.Thread(target=ninfer.serve_forever, daemon=True)
+        probe.start()
+        url = f"http://127.0.0.1:{ninfer.server_port}"
+        sources = [
+            {
+                "name": name,
+                "url": f"{url}/{name}",
+                "api_key": "test-metrics-key",
+            }
+            for name in ("worker-a", "worker-b", "offline")
+        ]
+        try:
+            with (
+                live_server_env(
+                    tmp_path,
+                    monkeypatch,
+                    session_api_keys=["test-session-key"],
+                    config_overrides={"ninfer_metrics_sources": sources},
+                ) as env,
+                httpx.Client(base_url=env["host"], trust_env=False) as client,
+            ):
+                assert client.get("/api/performance").status_code == 401
+                response = client.get(
+                    "/api/performance",
+                    headers={"X-Session-API-Key": "test-session-key"},
+                )
+                response.raise_for_status()
+                assert "test-metrics-key" not in response.text
+                snapshot = response.json()
+                assert snapshot["inference"] == {
+                    "prefill_tokens_per_second": 250,
+                    "decode_tokens_per_second": 50,
+                    "running_requests": 3,
+                    "queued_requests": 2,
+                }
+                first, second, offline = snapshot["workers"]
+                assert first["metrics"]["decode_tokens_per_second"] is None
+                assert second["metrics"]["prefill_tokens_per_second"] == 300
+                assert first["gpu_memory"] == [
+                    {"device": "0", "used_bytes": 6000000000, "total_bytes": 8000000000}
+                ]
+                assert offline == {"name": "offline", "metrics": None, "gpu_memory": []}
+                assert snapshot["agent_server_rss_bytes"] > 0
+        finally:
+            ninfer.shutdown()
+            probe.join()
