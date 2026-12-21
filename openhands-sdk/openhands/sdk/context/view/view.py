@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from logging import getLogger
 from typing import overload
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
 
 from openhands.sdk.context.view.manipulation_indices import ManipulationIndices
 from openhands.sdk.context.view.properties import ALL_PROPERTIES
@@ -32,6 +32,12 @@ class View(BaseModel):
 
     unhandled_condensation_request: bool = False
     """Whether there is an unhandled condensation request in the view."""
+
+    _last_condensation_timestamp: str | None = PrivateAttr(default=None)
+
+    @property
+    def last_condensation_timestamp(self) -> str | None:
+        return self._last_condensation_timestamp
 
     def __len__(self) -> int:
         return len(self.events)
@@ -122,6 +128,7 @@ class View(BaseModel):
             case Condensation():
                 self.events = event.apply(self.events)
                 self.unhandled_condensation_request = False
+                self._last_condensation_timestamp = event.timestamp
 
             case CondensationRequest():
                 self.unhandled_condensation_request = True

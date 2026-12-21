@@ -18,6 +18,7 @@ from openhands.sdk.context.condenser.llm_summarizing_condenser import (
     LLMSummarizingCondenser,
     Reason,
 )
+from openhands.sdk.context.condenser.utils import get_total_token_count
 from openhands.sdk.context.view import View
 from openhands.sdk.event.base import Event, LLMConvertibleEvent
 from openhands.sdk.event.condenser import Condensation, CondensationRequest
@@ -27,8 +28,10 @@ from openhands.sdk.llm import (
     LLMResponse,
     Message,
     MetricsSnapshot,
+    RouterLLM,
     TextContent,
 )
+from openhands.sdk.testing import TestLLM
 
 
 def message_event(content: str) -> MessageEvent:
@@ -304,6 +307,50 @@ def test_condense_with_agent_llm(mock_llm: LLM) -> None:
     assert not agent_llm.generate.called
     _, kwargs = completion_mock.call_args
     assert "extra_body" not in kwargs
+
+
+@pytest.mark.parametrize("reported_tokens", [None, 219_999, 220_952])
+def test_token_gate_calibrates_with_previous_agent_prompt(reported_tokens: int | None):
+    agent_route = LLM(model="openai/gpt-4o", max_input_tokens=256_000)
+    agent_llm = RouterLLM(llms_for_routing={"agent": agent_route}).with_manual_route(
+        "agent"
+    )
+    summary_route = TestLLM.from_messages(
+        [Message(role="assistant", content=[TextContent(text="Summary")])],
+        usage_id="condenser",
+    )
+    summary_llm = RouterLLM(
+        llms_for_routing={"summary": summary_route}, usage_id="condenser"
+    ).with_manual_route("summary")
+    condenser = LLMSummarizingCondenser(llm=summary_llm, max_tokens=220_000)
+    summary_route.metrics.add_token_usage(250_000, 1, 0, 0, 256_000, "summary")
+    if reported_tokens is not None:
+        agent_route.metrics.add_token_usage(
+            reported_tokens, 1, 0, 0, 256_000, "agent-response"
+        )
+    events = [
+        SystemPromptEvent(system_prompt=TextContent(text="Help the user"), tools=[]),
+        *(message_event("Prior conversation text " * 30) for _ in range(12)),
+        MessageEvent(
+            source="agent",
+            llm_message=Message(role="assistant", content=[TextContent(text="Done")]),
+            llm_response_id="agent-response",
+        ),
+        message_event("Continue with the next task"),
+    ]
+    view = View.from_events(events)
+
+    assert get_total_token_count(view.events, agent_llm) < 110_000
+    if reported_tokens is None:
+        assert condenser.get_condensation_reasons(view, agent_llm) == set()
+    else:
+        assert condenser.get_condensation_reasons(view, agent_llm) == {Reason.TOKENS}
+        condensation = condenser.condense(view, agent_llm)
+        assert isinstance(condensation, Condensation)
+        assert condensation.forgotten_event_ids
+        condensed_view = View.from_events([*events, condensation])
+        assert events[-2] in condensed_view.events
+        assert condenser.get_condensation_reasons(condensed_view, agent_llm) == set()
 
 
 def test_condense_with_token_limit_exceeded(mock_llm: LLM) -> None:

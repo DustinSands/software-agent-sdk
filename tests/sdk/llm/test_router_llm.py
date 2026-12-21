@@ -1,8 +1,9 @@
 import asyncio
+from typing import Any
 
 import pytest
 
-from openhands.sdk.llm import Message, RouterLLM, TextContent
+from openhands.sdk.llm import LLM, Message, RouterLLM, TextContent
 from openhands.sdk.llm.llm_response import LLMResponse
 from openhands.sdk.testing import TestLLM
 
@@ -91,6 +92,33 @@ def test_router_manual_switch_returns_copy_and_routes_to_key():
     assert switched.selection.manual_route_name == "second"
     assert switched.last_selected_route_name == "second"
     assert _response_text(response) == "second"
+
+
+def test_router_counts_with_active_route_tokenizer(monkeypatch: pytest.MonkeyPatch):
+    class ChatTokenizer:
+        def __init__(self, token_count: int):
+            self.token_count = token_count
+
+        def apply_chat_template(self, messages: list[dict[str, Any]], **kwargs: Any):
+            return list(range(self.token_count))
+
+    tokenizers = {"first": ChatTokenizer(10), "second": ChatTokenizer(25)}
+    monkeypatch.setattr(
+        "openhands.sdk.llm.llm.load_chat_template_tokenizer", tokenizers.__getitem__
+    )
+    router = RouterLLM(
+        llms_for_routing={
+            name: LLM(model="openai/gpt-4o", custom_tokenizer=name)
+            for name in tokenizers
+        }
+    )
+    messages = _message()
+
+    assert router.get_token_count(messages) == 10
+    assert router.last_selected_route_name is None
+    router.last_selected_route_name = "second"
+    assert router.get_token_count(messages) == 25
+    assert router.with_manual_route("first").get_token_count(messages) == 10
 
 
 def test_router_rejects_unknown_manual_key():

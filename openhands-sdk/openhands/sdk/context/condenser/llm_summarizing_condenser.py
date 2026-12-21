@@ -18,8 +18,13 @@ from openhands.sdk.context.prompts import render_template
 from openhands.sdk.context.view import View
 from openhands.sdk.event.base import LLMConvertibleEvent
 from openhands.sdk.event.condenser import Condensation, CondensationSummaryEvent
-from openhands.sdk.event.llm_convertible import SystemPromptEvent
-from openhands.sdk.llm import LLM, Message, TextContent
+from openhands.sdk.event.llm_convertible import (
+    ActionEvent,
+    AgentErrorEvent,
+    MessageEvent,
+    SystemPromptEvent,
+)
+from openhands.sdk.llm import LLM, Message, RouterLLM, TextContent
 from openhands.sdk.logger import get_logger
 from openhands.sdk.observability.laminar import observe
 from openhands.sdk.utils import maybe_truncate
@@ -49,6 +54,72 @@ class Reason(Enum):
     REQUEST = "request"
     TOKENS = "tokens"
     EVENTS = "events"
+
+
+def _calibrate_token_count(view: View, llm: LLM, estimated_tokens: int) -> int:
+    usage_llm = llm
+    while isinstance(usage_llm, RouterLLM):
+        route = usage_llm.active_llm
+        if route is None or usage_llm.last_selected_route_name not in (
+            None,
+            usage_llm.active_route_name,
+        ):
+            return estimated_tokens
+        usage_llm = route
+
+    last_condensation = view.last_condensation_timestamp
+    for index in range(len(view) - 1, -1, -1):
+        event = view.events[index]
+        if last_condensation is not None and event.timestamp <= last_condensation:
+            break
+        if (
+            not isinstance(event, (ActionEvent, MessageEvent))
+            or event.source != "agent"
+        ):
+            continue
+        response_id = event.llm_response_id
+        if not response_id:
+            continue
+
+        # Match the agent's response even when its usage slot also has summary calls.
+        usage = next(
+            (
+                usage
+                for usage in reversed(usage_llm.session_for().metrics.token_usages)
+                if usage.model in ("", usage_llm.model)
+                and usage.response_id == response_id
+                and (
+                    usage.attempt_id is None or usage.attempt_id == event.llm_attempt_id
+                )
+            ),
+            None,
+        )
+        if usage is None or usage.prompt_tokens == 0:
+            break
+
+        # The measured prompt ends before the entire batch of parallel tool calls.
+        if isinstance(event, ActionEvent):
+            while index > 0:
+                previous_index = index - 1
+                if previous_index > 0 and isinstance(
+                    view.events[previous_index], AgentErrorEvent
+                ):
+                    previous_index -= 1
+                previous = view.events[previous_index]
+                if (
+                    not isinstance(previous, ActionEvent)
+                    or previous.llm_batch_id != event.llm_batch_id
+                ):
+                    break
+                index = previous_index
+
+        previous_estimate = get_total_token_count(view.events[:index], llm)
+        growth = (
+            max(estimated_tokens - previous_estimate, 0) if previous_estimate else 0
+        )
+        return usage.prompt_tokens + growth
+
+    return estimated_tokens
 
 
 class LLMSummarizingCondenser(RollingCondenser):
@@ -159,12 +230,14 @@ class LLMSummarizingCondenser(RollingCondenser):
         # Reason 2: Token limit is provided and exceeded.
         max_tokens = self._effective_max_tokens(agent_llm)
         if max_tokens is not None and agent_llm is not None:
-            total_tokens = get_total_token_count(view.events, agent_llm)
+            estimated_tokens = get_total_token_count(view.events, agent_llm)
+            total_tokens = _calibrate_token_count(view, agent_llm, estimated_tokens)
             if total_tokens > max_tokens:
                 logger.info(
-                    "Condenser token limit exceeded: total_tokens=%d max_tokens=%d "
-                    "events=%d",
+                    "Condenser token limit exceeded: total_tokens=%d "
+                    "estimated_tokens=%d max_tokens=%d events=%d",
                     total_tokens,
+                    estimated_tokens,
                     max_tokens,
                     len(view),
                 )
@@ -322,16 +395,19 @@ class LLMSummarizingCondenser(RollingCondenser):
             assert agent_llm is not None
 
             total_tokens = get_total_token_count(view.events, agent_llm)
-            tokens_to_reduce = total_tokens - (max_tokens // 2)
-
-            suffix_events_to_keep.add(
-                get_suffix_length_for_token_reduction(
-                    events=view.events[self.keep_first :],
-                    llm=agent_llm,
-                    token_reduction=tokens_to_reduce,
-                    base_events=view.events[: self.keep_first],
+            if total_tokens == 0:
+                suffix_events_to_keep.add(len(view) // 2 - self.keep_first - 1)
+            else:
+                # Engine usage can trigger condensation even with a low estimate.
+                tokens_to_reduce = total_tokens - min(total_tokens, max_tokens) // 2
+                suffix_events_to_keep.add(
+                    get_suffix_length_for_token_reduction(
+                        events=view.events[self.keep_first :],
+                        llm=agent_llm,
+                        token_reduction=tokens_to_reduce,
+                        base_events=view.events[: self.keep_first],
+                    )
                 )
-            )
 
         # We might have multiple reasons to condense, so pick the strictest condensation
         # to ensure all resource constraints are met.

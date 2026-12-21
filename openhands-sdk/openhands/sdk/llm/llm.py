@@ -886,7 +886,7 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
                 try:
                     self._tokenizer = create_pretrained_tokenizer(self.custom_tokenizer)
                 except Exception:
-                    logger.debug(
+                    logger.warning(
                         "Unable to load LiteLLM tokenizer for %s",
                         self.custom_tokenizer,
                         exc_info=True,
@@ -3269,17 +3269,12 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             return call_kwargs
 
         try:
-            input_tokens = int(
-                token_counter(
-                    model=self.model,
-                    messages=formatted_messages,
-                    tools=cc_tools or None,
-                    custom_tokenizer=self._tokenizer,
-                )
+            input_tokens = self._count_formatted_prompt_tokens(
+                formatted_messages, cc_tools
             )
         except Exception:
-            logger.debug(
-                "Joint-budget clamp: token_counter failed for %s; "
+            logger.warning(
+                "Joint-budget clamp: token counting failed for %s; "
                 "leaving max_tokens unchanged",
                 self.model,
                 exc_info=True,
@@ -3818,9 +3813,18 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             )
             cc_tools = []
 
-        template_count = self._get_chat_template_token_count(
-            formatted_messages, cc_tools
-        )
+        try:
+            return self._count_formatted_prompt_tokens(formatted_messages, cc_tools)
+        except Exception:
+            logger.warning("Token counting failed for %s", self.model, exc_info=True)
+            return 0
+
+    def _count_formatted_prompt_tokens(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[ChatCompletionToolParam],
+    ) -> int:
+        template_count = self._get_chat_template_token_count(messages, tools)
         if template_count is not None:
             return template_count
 
@@ -3828,22 +3832,23 @@ class LLM(BaseModel, RetryMixin, NonNativeToolCallingMixin):
             return int(
                 token_counter(
                     model=self.model,
-                    messages=formatted_messages,
-                    tools=cc_tools or None,
+                    messages=messages,
+                    tools=tools or None,
                     custom_tokenizer=self._tokenizer,
                 )
             )
-        except Exception as e:
-            logger.error(
-                f"Error getting token count for model {self.model}\n{e}"
-                + (
-                    f"\ncustom_tokenizer: {self.custom_tokenizer}"
-                    if self.custom_tokenizer
-                    else ""
-                ),
+        except Exception:
+            if self._tokenizer is None:
+                raise
+            logger.warning(
+                "Token counting with %s failed for %s; using the default tokenizer",
+                self.custom_tokenizer,
+                self.model,
                 exc_info=True,
             )
-            return 0
+            return int(
+                token_counter(model=self.model, messages=messages, tools=tools or None)
+            )
 
     def _get_chat_template_token_count(
         self,

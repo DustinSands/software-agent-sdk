@@ -33,6 +33,7 @@ LONG_PROMPT_PATTERNS: Final[list[str]] = [
     "exceeds the available context size",
     "context length exceeded",
     "input exceeds the context window",
+    "prepared prompt exceeds engine max_context",
     "context window exceeds limit",  # Minimax provider
 ]
 

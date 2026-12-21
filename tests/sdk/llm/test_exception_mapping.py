@@ -132,11 +132,15 @@ def test_passthrough_unknown_exception():
             "of 131066 tokens. You requested a total of 140000 tokens.",
             LLMContextWindowExceedError,
         ),
+        (
+            "prepared prompt exceeds Engine max_context 256000",
+            LLMContextWindowExceedError,
+        ),
         ("Invalid request: unsupported parameter", LLMBadRequestError),
         ("Requested token count is invalid", LLMBadRequestError),
     ],
 )
-async def test_sglang_context_error_mapping_preserves_cause(
+async def test_bad_request_context_error_mapping_preserves_cause(
     asynchronous: bool, message: str, expected: type[Exception]
 ):
     response = httpx.Response(

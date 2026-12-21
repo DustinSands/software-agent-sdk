@@ -218,9 +218,34 @@ class RouterLLM(LLM):
     def _routed_llm(self, messages: list[Message]) -> LLM:
         selected_route_name, selected_llm = self._select_llm(messages)
         logger.info("RouterLLM routing to %s...", selected_route_name)
+        return self._with_router_tool_calling(selected_llm)
+
+    def _with_router_tool_calling(self, selected_llm: LLM) -> LLM:
         if self.strict_tool_calling and not selected_llm.strict_tool_calling:
             return selected_llm.model_copy(update={"strict_tool_calling": True})
         return selected_llm
+
+    def get_token_count(
+        self,
+        messages: list[Message],
+        tools: Sequence[ToolDefinition] | None = None,
+        add_security_risk_prediction: bool = False,
+        add_summary: bool = True,
+    ) -> int:
+        try:
+            route = self.active_llm or self.llms_for_routing[self.select_llm(messages)]
+        except (KeyError, StopIteration, ValueError):
+            logger.warning("Could not resolve an LLM route for token counting")
+            counter = super().get_token_count
+        else:
+            counter = self._with_router_tool_calling(route).get_token_count
+
+        return counter(
+            messages,
+            tools=tools,
+            add_security_risk_prediction=add_security_risk_prediction,
+            add_summary=add_summary,
+        )
 
     def generate(
         self,
