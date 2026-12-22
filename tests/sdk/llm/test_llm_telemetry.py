@@ -272,25 +272,37 @@ class TestUsageNormalization:
             cache_write_tokens=0,
         )
 
-    def test_responses_api_cache_writes_are_kept(self):
-        details = {"cached_tokens": 25, "cache_write_tokens": 2399}
-        typed = ResponseAPIUsage(
-            input_tokens=3000,
-            output_tokens=50,
-            total_tokens=3050,
-            input_tokens_details=InputTokensDetails.model_validate(details),
-        )
+    @pytest.mark.parametrize(
+        ("cache_details", "cache_usage", "expected_writes"),
+        [
+            ({"cache_write_tokens": 2399}, {}, 2399),
+            ({"cache_creation_tokens": 2399}, {}, 2399),
+            ({"cache_creation_input_tokens": 2399}, {}, 2399),
+            ({}, {"cache_creation_input_tokens": 2399}, 2399),
+            ({"cache_write_tokens": None, "cache_creation_tokens": 2399}, {}, 2399),
+            ({"cache_write_tokens": 0, "cache_creation_tokens": 2399}, {}, 0),
+        ],
+    )
+    def test_responses_api_cache_writes_are_kept(
+        self,
+        cache_details: dict[str, int | None],
+        cache_usage: dict[str, int],
+        expected_writes: int,
+    ):
         raw = {
             "input_tokens": 3000,
             "output_tokens": 50,
-            "input_tokens_details": details,
+            "total_tokens": 3050,
+            "input_tokens_details": {"cached_tokens": 25, **cache_details},
+            **cache_usage,
         }
+        typed = ResponseAPIUsage.model_validate(raw)
 
         expected = UsageSnapshot(
             prompt_tokens=3000,
             completion_tokens=50,
             cache_read_tokens=25,
-            cache_write_tokens=2399,
+            cache_write_tokens=expected_writes,
         )
         assert normalize_usage(typed) == expected
         assert normalize_usage(raw) == expected

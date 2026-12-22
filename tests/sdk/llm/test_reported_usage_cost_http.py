@@ -183,6 +183,50 @@ async def test_reported_cost_through_http(
         assert tokens
 
 
+@pytest.mark.parametrize("streaming", [False, True])
+@pytest.mark.parametrize("use_async", [False, True])
+async def test_responses_cache_creation_reaches_metrics(
+    reported_cost_provider, streaming, use_async
+):
+    base_url, _, charges = reported_cost_provider
+    charges.append(
+        (
+            None,
+            {
+                "input_tokens_details": {
+                    "cached_tokens": 20,
+                    "cache_creation_tokens": 73,
+                }
+            },
+        )
+    )
+    llm = LLM(
+        model="openai/gpt-4o",
+        api_key="synthetic-only",
+        base_url=base_url,
+        stream=streaming,
+        num_retries=0,
+    )
+    messages = [
+        Message(role="system", content=[TextContent(text="Accounting probe.")]),
+        Message(role="user", content=[TextContent(text="Say ok.")]),
+    ]
+    callback = (lambda _: None) if streaming else None
+    reply = (
+        await llm.aresponses(messages, on_token=callback)
+        if use_async
+        else llm.responses(messages, on_token=callback)
+    )
+
+    usage = llm.metrics.accumulated_token_usage
+    assert usage is not None
+    assert usage.cache_read_tokens == 20
+    assert usage.cache_write_tokens == 73
+    assert reply.provider_usage is not None
+    assert reply.provider_usage.tokens is not None
+    assert reply.provider_usage.tokens["cache_write_tokens"] == 73
+
+
 @pytest.mark.parametrize("use_async", [False, True])
 @pytest.mark.parametrize(
     ("api", "streaming"),

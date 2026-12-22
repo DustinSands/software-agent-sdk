@@ -28,6 +28,7 @@ from openhands.sdk.llm.utils.provider_usage import (
     ObservedCostHeader,
     ProviderUsage,
     ResponsesUsageObservation,
+    cache_write_count,
     is_ambiguous_responses_cost,
     is_unverified_responses_unit_cost,
     json_safe_usage,
@@ -120,6 +121,10 @@ def normalize_usage(
     if isinstance(usage, ResponseAPIUsage):
         input_details = usage.input_tokens_details
         output_details = usage.output_tokens_details
+        written = cache_write_count(
+            input_details.model_extra or {} if input_details is not None else {},
+            usage.model_extra or {},
+        )
         return UsageSnapshot(
             prompt_tokens=_reported_token_count(usage.input_tokens),
             completion_tokens=_reported_token_count(usage.output_tokens),
@@ -133,13 +138,7 @@ def normalize_usage(
                 if input_details is not None
                 else 0
             ),
-            cache_write_tokens=(
-                _reported_token_count(
-                    (input_details.model_extra or {}).get("cache_write_tokens", 0)
-                )
-                if input_details is not None
-                else 0
-            ),
+            cache_write_tokens=_reported_token_count(0 if written is None else written),
         )
 
     if isinstance(usage, Mapping):
@@ -151,7 +150,7 @@ def normalize_usage(
         output_details = usage.get("output_tokens_details")
         details = input_details if isinstance(input_details, Mapping) else {}
         cached = details.get("cached_tokens", 0)
-        written = details.get("cache_write_tokens", 0)
+        written = cache_write_count(details, usage)
         reasoning = (
             output_details.get("reasoning_tokens", 0)
             if isinstance(output_details, Mapping)
@@ -162,7 +161,7 @@ def normalize_usage(
             completion_tokens=completion,
             reasoning_tokens=_reported_token_count(reasoning),
             cache_read_tokens=_reported_token_count(cached),
-            cache_write_tokens=_reported_token_count(written),
+            cache_write_tokens=_reported_token_count(0 if written is None else written),
         )
 
     return None
