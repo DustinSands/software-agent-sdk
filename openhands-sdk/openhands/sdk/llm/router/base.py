@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Any, ClassVar, Self
+from typing import TYPE_CHECKING, Annotated, Any, ClassVar, Self
 
 from pydantic import (
+    BeforeValidator,
     Field,
     SerializeAsAny,
+    ValidationInfo,
     field_validator,
     model_validator,
 )
@@ -30,6 +32,15 @@ if TYPE_CHECKING:
 logger = get_logger(__name__)
 
 
+def _restore_router(value: object, info: ValidationInfo) -> object:
+    if isinstance(value, dict) and "llms_for_routing" in value:
+        return RouterLLM.model_validate_router(value, context=info.context)
+    return value
+
+
+RoutableLLM = Annotated[SerializeAsAny[LLM], BeforeValidator(_restore_router)]
+
+
 class RouterLLM(LLM):
     """
     Base class for multiple LLMs acting as a unified LLM.
@@ -43,7 +54,7 @@ class RouterLLM(LLM):
     _router_types: ClassVar[dict[str, type[RouterLLM]]] = {}
 
     router_name: str = Field(default="base_router", description="Name of the router")
-    llms_for_routing: dict[str, SerializeAsAny[LLM]] = Field(
+    llms_for_routing: dict[str, RoutableLLM] = Field(
         default_factory=dict,
         description="Mapping of route name to LLM instance.",
     )
@@ -82,7 +93,9 @@ class RouterLLM(LLM):
         return router_types
 
     @classmethod
-    def model_validate_router(cls, data: dict[str, Any]) -> RouterLLM:
+    def model_validate_router(
+        cls, data: dict[str, Any], *, context: Any = None
+    ) -> RouterLLM:
         router_name = data.get("router_name")
         router_types = cls._known_router_types()
         if not isinstance(router_name, str):
@@ -96,7 +109,7 @@ class RouterLLM(LLM):
             raise ValueError(
                 f"Unknown RouterLLM router_name {router_name!r}; known: {known}"
             )
-        return router_type.model_validate(data)
+        return router_type.model_validate(data, context=context)
 
     @model_validator(mode="before")
     @classmethod

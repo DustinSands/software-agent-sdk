@@ -25,6 +25,7 @@ from openhands.sdk.event.llm_convertible import (
     SystemPromptEvent,
 )
 from openhands.sdk.llm import LLM, Message, RouterLLM, TextContent
+from openhands.sdk.llm.router.base import RoutableLLM
 from openhands.sdk.logger import get_logger
 from openhands.sdk.observability.laminar import observe
 from openhands.sdk.utils import maybe_truncate
@@ -131,7 +132,7 @@ class LLMSummarizingCondenser(RollingCondenser):
     it is the same as the one defined in this condenser.
     """
 
-    llm: LLM
+    llm: RoutableLLM
     max_size: int = Field(default=240, gt=0)
     max_tokens: int | None = None
 

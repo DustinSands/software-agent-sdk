@@ -10,6 +10,8 @@ from litellm.types.utils import (
 )
 from pydantic import SecretStr, ValidationError
 
+from openhands.sdk import Agent
+from openhands.sdk.agent.base import AgentBase
 from openhands.sdk.context.condenser.base import (
     CondensationRequirement,
     NoCondensationAvailableException,
@@ -31,13 +33,63 @@ from openhands.sdk.llm import (
     RouterLLM,
     TextContent,
 )
+from openhands.sdk.llm.router import MultimodalRouter
 from openhands.sdk.testing import TestLLM
+from openhands.sdk.utils.cipher import Cipher
+from openhands.sdk.utils.pydantic_secrets import cipher_context
 
 
 def message_event(content: str) -> MessageEvent:
     return MessageEvent(
         llm_message=Message(role="user", content=[TextContent(text=content)]),
         source="user",
+    )
+
+
+def test_condenser_round_trips_router_selection():
+    router = MultimodalRouter(
+        llms_for_routing={
+            "primary": LLM(model="openai/gpt-4o"),
+            "secondary": LLM(model="openai/gpt-4o-mini"),
+        },
+        usage_id="condenser",
+        last_selected_route_name="secondary",
+    ).with_manual_route("primary")
+    condenser = LLMSummarizingCondenser(llm=router)
+
+    restored = LLMSummarizingCondenser.model_validate(condenser.model_dump())
+
+    assert isinstance(restored.llm, MultimodalRouter)
+    assert restored.llm.model_dump() == router.model_dump()
+    assert restored.llm.active_llm is restored.llm.llms_for_routing["primary"]
+
+
+def test_agent_round_trips_encrypted_route_credentials():
+    agent_route = LLM(model="openai/gpt-4o", api_key=SecretStr("agent-test-key"))
+    summary_route = LLM(
+        model="openai/gpt-4o-mini", api_key=SecretStr("summary-test-key")
+    )
+    nested_router = RouterLLM(llms_for_routing={"summary": summary_route})
+    router = RouterLLM(llms_for_routing={"nested": nested_router}, usage_id="condenser")
+    agent = Agent(
+        llm=RouterLLM(llms_for_routing={"agent": agent_route}),
+        condenser=LLMSummarizingCondenser(llm=router),
+    )
+    context = cipher_context(Cipher("router-persistence-test"))
+    saved = agent.model_dump_json(context=context)
+
+    assert "summary-test-key" not in saved
+    assert "summary-test-key" not in agent.model_dump_json()
+    restored = AgentBase.model_validate_json(saved, context=context)
+
+    assert isinstance(restored.llm, RouterLLM)
+    assert restored.llm.llms_for_routing["agent"].api_key == agent_route.api_key
+    assert isinstance(restored.condenser, LLMSummarizingCondenser)
+    assert isinstance(restored.condenser.llm, RouterLLM)
+    restored_nested_router = restored.condenser.llm.llms_for_routing["nested"]
+    assert isinstance(restored_nested_router, RouterLLM)
+    assert restored_nested_router.llms_for_routing["summary"].api_key == (
+        summary_route.api_key
     )
 
 

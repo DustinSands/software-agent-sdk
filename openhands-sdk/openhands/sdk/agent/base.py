@@ -16,7 +16,6 @@ from pydantic import (
     ConfigDict,
     Field,
     PrivateAttr,
-    SerializeAsAny,
     field_validator,
     model_validator,
 )
@@ -28,6 +27,7 @@ from openhands.sdk.context.prompts.prompt import render_template
 from openhands.sdk.context.prompts.section import Platform, PromptContext, SecretInfo
 from openhands.sdk.critic.base import CriticBase
 from openhands.sdk.llm import LLM
+from openhands.sdk.llm.router.base import RoutableLLM
 from openhands.sdk.llm.utils.model_prompt_spec import get_model_prompt_spec
 from openhands.sdk.llm.utils.openhands_provider import (
     OPENHANDS_SYSTEM_IDENTITY,
@@ -118,7 +118,7 @@ class AgentBase(DiscriminatedUnionMixin, ABC):
         arbitrary_types_allowed=True,
     )
 
-    llm: SerializeAsAny[LLM] = Field(
+    llm: RoutableLLM = Field(
         ...,
         description="LLM configuration for the agent.",
         examples=[
@@ -260,11 +260,6 @@ class AgentBase(DiscriminatedUnionMixin, ABC):
             and data["security_policy_filename"] is None
         ):
             data["security_policy_filename"] = ""
-        llm = data.get("llm")
-        if isinstance(llm, dict) and "llms_for_routing" in llm:
-            from openhands.sdk.llm.router import RouterLLM
-
-            data["llm"] = RouterLLM.model_validate_router(llm)
         has_inline = data.get("system_prompt") is not None
         has_custom_filename = (
             "system_prompt_filename" in data
