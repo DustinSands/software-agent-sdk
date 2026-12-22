@@ -166,6 +166,20 @@ class ResponsesUsageObservation:
         return self.response is response and self.response_id == response_id
 
 
+def cache_write_count(
+    details: Mapping[str, object], usage: Mapping[str, object]
+) -> object:
+    for value in (
+        details.get("cache_write_tokens"),
+        details.get("cache_creation_tokens"),
+        details.get("cache_creation_input_tokens"),
+        usage.get("cache_creation_input_tokens"),
+    ):
+        if value is not None:
+            return value
+    return None
+
+
 def reported_token_fields(
     usage: Mapping[str, Any], *, responses: bool, primary_zero: bool
 ) -> dict[str, int]:
@@ -179,9 +193,7 @@ def reported_token_fields(
     )
     fields = {
         "cache_read_tokens": prompt_details.get("cached_tokens"),
-        "cache_write_tokens": prompt_details.get(
-            "cache_write_tokens", prompt_details.get("cache_creation_tokens")
-        ),
+        "cache_write_tokens": cache_write_count(prompt_details, usage),
         "reasoning_tokens": completion_details.get("reasoning_tokens"),
     }
     return {
